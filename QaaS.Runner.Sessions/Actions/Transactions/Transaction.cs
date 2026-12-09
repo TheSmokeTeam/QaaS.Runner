@@ -40,9 +40,7 @@ public class Transaction : StagedAction
     private readonly SerializationType? _serializationType;
     private readonly ISerializer? _serializer;
     private readonly bool _sendEmptyRequest;
-    private readonly ITransactor? _transactor;
-    private readonly IAsyncTransactor? _asyncTransactor;
-    private readonly IAsyncConnectable? _asyncConnectable;
+    private readonly ITransactionExecutor _executor;
     private ConcurrentBag<ActionFailure>? _actionFailures;
     private string? _sessionName;
 
@@ -71,7 +69,7 @@ public class Transaction : StagedAction
     )
         : this(
             name,
-            transactor,
+            new SyncTransactionExecutor(transactor),
             stage,
             inputDataFilter,
             outputDataFilter,
@@ -111,7 +109,7 @@ public class Transaction : StagedAction
     )
         : this(
             name,
-            transactor,
+            new SyncTransactionExecutor(transactor),
             stage,
             inputDataFilter,
             outputDataFilter,
@@ -148,8 +146,7 @@ public class Transaction : StagedAction
     )
         : this(
             name,
-            null,
-            asyncTransactor,
+            new AsyncTransactionExecutor(asyncTransactor),
             stage,
             inputDataFilter,
             outputDataFilter,
@@ -168,10 +165,9 @@ public class Transaction : StagedAction
         )
     { }
 
-    private Transaction(
+    internal Transaction(
         string name,
-        ITransactor? transactor,
-        IAsyncTransactor? asyncTransactor,
+        ITransactionExecutor executor,
         int stage,
         DataFilter inputDataFilter,
         DataFilter outputDataFilter,
@@ -190,15 +186,8 @@ public class Transaction : StagedAction
     )
         : base(name, stage, policies, logger)
     {
-        if (transactor is null && asyncTransactor is null)
-            throw new ArgumentException("A synchronous or asynchronous transactor is required.");
-
-        if (transactor is not null && asyncTransactor is not null)
-            throw new ArgumentException("Only one transactor execution mode may be configured.");
-
-        _transactor = transactor;
-        _asyncTransactor = asyncTransactor;
-        _asyncConnectable = asyncTransactor as IAsyncConnectable;
+        ArgumentNullException.ThrowIfNull(executor);
+        _executor = executor;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -217,7 +206,7 @@ public class Transaction : StagedAction
         Logger.LogInformation(
             "Initializing Transaction {Name} with transactor of type {TransactorType} with Input Serializer {Serializer} and Output Deserializer {Deserializer}",
             Name,
-            transactor?.GetType() ?? asyncTransactor!.GetType(),
+            _executor.ProtocolType,
             _serializer,
             _deserializer
         );
@@ -285,7 +274,7 @@ public class Transaction : StagedAction
 
     internal override InternalCommunicationData<object> Act()
     {
-        if (_transactor is null)
+        if (!_executor.SupportsSynchronousExecution)
             throw new InvalidOperationException("This transaction is configured for asynchronous execution.");
 
         // transaction initializes both input and output
@@ -333,15 +322,8 @@ public class Transaction : StagedAction
         CancellationToken cancellationToken = default
     )
     {
-        if (_asyncTransactor is null)
+        if (_executor.SupportsSynchronousExecution)
             return Act();
-
-        if (_asyncConnectable is null)
-        {
-            throw new InvalidOperationException(
-                $"Asynchronous transactor {_asyncTransactor.GetType().Name} must implement {nameof(IAsyncConnectable)}."
-            );
-        }
 
         var data = new InternalCommunicationData<object>
         {
@@ -352,7 +334,7 @@ public class Transaction : StagedAction
         };
 
         Policies?.SetupChain();
-        await _asyncConnectable.ConnectAsync(cancellationToken).ConfigureAwait(false);
+        await _executor.ConnectAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var shouldAct = true;
@@ -381,7 +363,7 @@ public class Transaction : StagedAction
         {
             _receivedRunningCommunicationData.Data.CompleteAdding();
             _sentRunningCommunicationData.Data.CompleteAdding();
-            await _asyncConnectable.DisconnectAsync(CancellationToken.None).ConfigureAwait(false);
+            await _executor.DisconnectAsync(CancellationToken.None).ConfigureAwait(false);
             Logger.LogDebug(
                 "Finished async transaction {ActionName}. Inputs={InputCount}, Outputs={OutputCount}",
                 Name,
@@ -404,15 +386,13 @@ public class Transaction : StagedAction
 
     private SerializationType? GetInputCommunicationSerializationType()
     {
-        return (_transactor?.GetInputCommunicationSerializationType()
-                ?? _asyncTransactor?.GetInputCommunicationSerializationType())
+        return _executor.GetInputCommunicationSerializationType()
             ?? _serializationType;
     }
 
     private SerializationType? GetOutputCommunicationSerializationType()
     {
-        return (_transactor?.GetOutputCommunicationSerializationType()
-                ?? _asyncTransactor?.GetOutputCommunicationSerializationType())
+        return _executor.GetOutputCommunicationSerializationType()
             ?? _deserializationType;
     }
 
@@ -422,8 +402,8 @@ public class Transaction : StagedAction
     /// <returns>True if should continue and false if not.</returns>
     private bool Transact(InternalCommunicationData<object> actData)
     {
-        var transactor = _transactor
-            ?? throw new InvalidOperationException("This transaction is configured for asynchronous execution.");
+        if (!_executor.SupportsSynchronousExecution)
+            throw new InvalidOperationException("This transaction is configured for asynchronous execution.");
         var indexedDataToTransact = _iterableSerializableSaveIterator
             .IterateEnumerable()
             .Select((data, pairIndex) => (data, pairIndex));
@@ -442,7 +422,7 @@ public class Transaction : StagedAction
                     try
                     {
                         _parallelismSemaphore?.Wait();
-                        transactionData = transactor.Transact(item.data);
+                        transactionData = _executor.Transact(item.data);
                     }
                     finally
                     {
@@ -560,7 +540,7 @@ public class Transaction : StagedAction
             Tuple<DetailedData<object>, DetailedData<object>?> transactionData;
             try
             {
-                transactionData = await _asyncTransactor!
+                transactionData = await _executor
                     .TransactAsync(item.Serialized, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -663,7 +643,7 @@ public class Transaction : StagedAction
             Logger,
             nameof(Transaction),
             Name,
-            _asyncTransactor?.GetType().Name
+            _executor.ProtocolType.Name
         );
     }
 

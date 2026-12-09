@@ -570,22 +570,15 @@ public class TransactionBuilderTests
             .Configure(CreateTemporalConfig());
 
         var result = builder.Build(_context, _actionFailures, _sessionName);
+        var executor = typeof(Sessions.Actions.Transactions.Transaction)
+            .GetField("_executor", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(result);
 
         Assert.Multiple(() =>
         {
             Assert.That(result, Is.Not.Null);
-            Assert.That(
-                typeof(Sessions.Actions.Transactions.Transaction)
-                    .GetField("_asyncTransactor", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(result),
-                Is.Not.Null
-            );
-            Assert.That(
-                typeof(Sessions.Actions.Transactions.Transaction)
-                    .GetField("_transactor", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(result),
-                Is.Null
-            );
+            Assert.That(executor, Is.Not.Null);
+            Assert.That(executor!.GetType().Name, Is.EqualTo("AsyncTransactionExecutor"));
         });
     }
 
