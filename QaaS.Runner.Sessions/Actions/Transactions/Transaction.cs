@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
 using QaaS.Framework.Policies;
@@ -13,7 +12,6 @@ using QaaS.Framework.SDK.Session;
 using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
-using QaaS.Framework.SDK.Session.MetaDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Framework.Serialization.Deserializers;
 using QaaS.Framework.Serialization.Serializers;
@@ -40,9 +38,7 @@ public class Transaction : StagedAction
     private readonly SerializationType? _serializationType;
     private readonly ISerializer? _serializer;
     private readonly bool _sendEmptyRequest;
-    private readonly ITransactionExecutor _executor;
-    private ConcurrentBag<ActionFailure>? _actionFailures;
-    private string? _sessionName;
+    private readonly ITransactor _transactor;
 
     private IEnumerable<Data<object>>? _generatedData;
     private IterableSerializableDataIterator _iterableSerializableSaveIterator = default!;
@@ -69,7 +65,7 @@ public class Transaction : StagedAction
     )
         : this(
             name,
-            new SyncTransactionExecutor(transactor),
+            transactor,
             stage,
             inputDataFilter,
             outputDataFilter,
@@ -107,87 +103,9 @@ public class Transaction : StagedAction
         ILogger logger,
         bool sendEmptyRequest
     )
-        : this(
-            name,
-            new SyncTransactionExecutor(transactor),
-            stage,
-            inputDataFilter,
-            outputDataFilter,
-            policies,
-            loop,
-            parallelism,
-            iterations,
-            sleepTimeMs,
-            serializationType,
-            deserializationType,
-            deserializerSpecificType,
-            dataSourcePatterns,
-            dataSourceNames,
-            logger,
-            sendEmptyRequest
-        )
-    { }
-
-    internal Transaction(
-        string name,
-        IAsyncTransactor asyncTransactor,
-        int stage,
-        DataFilter inputDataFilter,
-        DataFilter outputDataFilter,
-        Policy? policies,
-        bool loop,
-        int? parallelism,
-        int iterations,
-        ulong sleepTimeMs,
-        Type? deserializerSpecificType,
-        string[]? dataSourcePatterns,
-        string[]? dataSourceNames,
-        ILogger logger
-    )
-        : this(
-            name,
-            new AsyncTransactionExecutor(asyncTransactor),
-            stage,
-            inputDataFilter,
-            outputDataFilter,
-            policies,
-            loop,
-            parallelism,
-            iterations,
-            sleepTimeMs,
-            null,
-            null,
-            deserializerSpecificType,
-            dataSourcePatterns,
-            dataSourceNames,
-            logger,
-            false
-        )
-    { }
-
-    internal Transaction(
-        string name,
-        ITransactionExecutor executor,
-        int stage,
-        DataFilter inputDataFilter,
-        DataFilter outputDataFilter,
-        Policy? policies,
-        bool loop,
-        int? parallelism,
-        int iterations,
-        ulong sleepTimeMs,
-        SerializationType? serializationType,
-        SerializationType? deserializationType,
-        Type? deserializerSpecificType,
-        string[]? dataSourcePatterns,
-        string[]? dataSourceNames,
-        ILogger logger,
-        bool sendEmptyRequest
-    )
         : base(name, stage, policies, logger)
     {
-        ArgumentNullException.ThrowIfNull(executor);
-        _executor = executor;
+        _transactor = transactor;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -206,7 +124,7 @@ public class Transaction : StagedAction
         Logger.LogInformation(
             "Initializing Transaction {Name} with transactor of type {TransactorType} with Input Serializer {Serializer} and Output Deserializer {Deserializer}",
             Name,
-            _executor.ProtocolType,
+            transactor.GetType(),
             _serializer,
             _deserializer
         );
@@ -272,11 +190,11 @@ public class Transaction : StagedAction
         );
     }
 
-    internal override InternalCommunicationData<object> Act()
-    {
-        if (!_executor.SupportsSynchronousExecution)
-            throw new InvalidOperationException("This transaction is configured for asynchronous execution.");
+    internal override InternalCommunicationData<object> Act() =>
+        ConnectedProtocolExecution.Run(_transactor as IConnectable, ActCore, Logger);
 
+    private InternalCommunicationData<object> ActCore()
+    {
         // transaction initializes both input and output
         var data = new InternalCommunicationData<object>
         {
@@ -318,82 +236,14 @@ public class Transaction : StagedAction
         return data;
     }
 
-    internal override async Task<InternalCommunicationData<object>> ActAsync(
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (_executor.SupportsSynchronousExecution)
-            return Act();
-
-        var data = new InternalCommunicationData<object>
-        {
-            Input = new List<DetailedData<object>>(),
-            InputSerializationType = GetInputCommunicationSerializationType(),
-            Output = new List<DetailedData<object>?>(),
-            OutputSerializationType = GetOutputCommunicationSerializationType(),
-        };
-
-        Policies?.SetupChain();
-        await _executor.ConnectAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var shouldAct = true;
-            var iteration = 0;
-            while (shouldAct)
-            {
-                Logger.LogDebug(
-                    "Starting async transaction {ActionName} iteration {Iteration}. Mode={Mode}",
-                    Name,
-                    iteration + 1,
-                    _loop ? "Loop" : "FixedIterations"
-                );
-                shouldAct = await TransactAsync(data, cancellationToken).ConfigureAwait(false)
-                    && (_loop || _iterations > ++iteration);
-                Logger.LogDebug(
-                    "Finished async transaction {ActionName} iteration {Iteration}. Sleeping {SleepTimeMs} ms",
-                    Name,
-                    iteration,
-                    _sleepTimeMs
-                );
-                if (shouldAct && _sleepTimeMs > 0)
-                    await Task.Delay((int)_sleepTimeMs, cancellationToken).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            _receivedRunningCommunicationData.Data.CompleteAdding();
-            _sentRunningCommunicationData.Data.CompleteAdding();
-            await _executor.DisconnectAsync(CancellationToken.None).ConfigureAwait(false);
-            Logger.LogDebug(
-                "Finished async transaction {ActionName}. Inputs={InputCount}, Outputs={OutputCount}",
-                Name,
-                data.Input?.Count ?? 0,
-                data.Output?.Count ?? 0
-            );
-        }
-
-        return data;
-    }
-
-    internal override void SetFailureSink(
-        ConcurrentBag<ActionFailure> actionFailures,
-        string sessionName
-    )
-    {
-        _actionFailures = actionFailures;
-        _sessionName = sessionName;
-    }
-
     private SerializationType? GetInputCommunicationSerializationType()
     {
-        return _executor.GetInputCommunicationSerializationType()
-            ?? _serializationType;
+        return _transactor.GetInputCommunicationSerializationType() ?? _serializationType;
     }
 
     private SerializationType? GetOutputCommunicationSerializationType()
     {
-        return _executor.GetOutputCommunicationSerializationType()
-            ?? _deserializationType;
+        return _transactor.GetOutputCommunicationSerializationType() ?? _deserializationType;
     }
 
     /// <summary>
@@ -402,8 +252,6 @@ public class Transaction : StagedAction
     /// <returns>True if should continue and false if not.</returns>
     private bool Transact(InternalCommunicationData<object> actData)
     {
-        if (!_executor.SupportsSynchronousExecution)
-            throw new InvalidOperationException("This transaction is configured for asynchronous execution.");
         var indexedDataToTransact = _iterableSerializableSaveIterator
             .IterateEnumerable()
             .Select((data, pairIndex) => (data, pairIndex));
@@ -422,7 +270,7 @@ public class Transaction : StagedAction
                     try
                     {
                         _parallelismSemaphore?.Wait();
-                        transactionData = _executor.Transact(item.data);
+                        transactionData = _transactor.Transact(item.data);
                     }
                     finally
                     {
@@ -475,176 +323,6 @@ public class Transaction : StagedAction
         }
 
         return true;
-    }
-
-    private async Task<bool> TransactAsync(
-        InternalCommunicationData<object> actData,
-        CancellationToken cancellationToken
-    )
-    {
-        try
-        {
-            var indexedDataToTransact = _iterableSerializableSaveIterator
-                .IterateWithOriginal()
-                .Select((data, pairIndex) => (data, pairIndex));
-
-            if (_parallelism is null)
-            {
-                foreach (var item in indexedDataToTransact)
-                {
-                    if (
-                        !await TransactAsyncItem(
-                                actData,
-                                item.data,
-                                item.pairIndex,
-                                cancellationToken
-                            )
-                            .ConfigureAwait(false)
-                    )
-                        return false;
-                }
-
-                return true;
-            }
-
-            var results = await Task.WhenAll(
-                    indexedDataToTransact
-                        .ToList()
-                        .Select(item =>
-                            TransactAsyncItem(actData, item.data, item.pairIndex, cancellationToken)
-                        )
-                )
-                .ConfigureAwait(false);
-            return results.All(result => result);
-        }
-        catch (StopActionException)
-        {
-            Logger.LogDebug("Policy ruled async Transaction action {ActionName} to be stopped", Name);
-            return false;
-        }
-    }
-
-    private async Task<bool> TransactAsyncItem(
-        InternalCommunicationData<object> actData,
-        (Data<object> Original, Data<object> Serialized) item,
-        int pairIndex,
-        CancellationToken cancellationToken
-    )
-    {
-        var semaphore = _parallelismSemaphore;
-        if (semaphore is not null)
-            await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        try
-        {
-            Tuple<DetailedData<object>, DetailedData<object>?> transactionData;
-            try
-            {
-                transactionData = await _executor
-                    .TransactAsync(item.Serialized, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (StopActionException)
-            {
-                Logger.LogDebug("Policy ruled async Transaction action {ActionName} to be stopped", Name);
-                return false;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                LogAsyncTransactionFailure(actData, item.Original, pairIndex, exception);
-                return true;
-            }
-
-            LogData(
-                actData,
-                transactionData.Item1
-                    .CloneDetailed(transactionData.Item1.Timestamp)
-                    .AddIoMatchIndexToDetailedData(pairIndex),
-                InputOutputState.OnlyInput
-            );
-
-            if (transactionData.Item2 is not null)
-            {
-                LogData(
-                    actData,
-                    transactionData.Item2
-                        .CloneDetailed(transactionData.Item2.Timestamp)
-                        .AddIoMatchIndexToDetailedData(pairIndex),
-                    InputOutputState.OnlyOutput
-                );
-            }
-
-            if (Policies is not null)
-            {
-                lock (Policies)
-                {
-                    if (!Policies.RunChain())
-                        throw new StopActionException("Policy ruled to be stopped");
-                }
-            }
-
-            return true;
-        }
-        finally
-        {
-            semaphore?.Release();
-        }
-    }
-
-    private void LogAsyncTransactionFailure(
-        InternalCommunicationData<object> actData,
-        Data<object> originalInput,
-        int pairIndex,
-        Exception exception
-    )
-    {
-        var metadata = originalInput.MetaData;
-        if (exception is TemporalActivityFailedException failed)
-        {
-            metadata = (metadata ?? new MetaData()) with
-            {
-                Temporal = new Temporal
-                {
-                    ActivityId = failed.ActivityId,
-                    RunId = failed.RunId,
-                },
-            };
-        }
-        else if (exception is TemporalActivityWaitTimeoutException timedOut)
-        {
-            metadata = (metadata ?? new MetaData()) with
-            {
-                Temporal = new Temporal
-                {
-                    ActivityId = timedOut.ActivityId,
-                    RunId = timedOut.RunId,
-                },
-            };
-        }
-
-        LogData(
-            actData,
-            new DetailedData<object>
-            {
-                Body = originalInput.Body,
-                MetaData = metadata,
-                Timestamp = DateTime.UtcNow,
-            }.AddIoMatchIndexToDetailedData(pairIndex),
-            InputOutputState.OnlyInput
-        );
-
-        _actionFailures?.AppendActionFailure(
-            exception,
-            _sessionName ?? string.Empty,
-            Logger,
-            nameof(Transaction),
-            Name,
-            _executor.ProtocolType.Name
-        );
     }
 
     private DetailedData<object> GetDeserializedData(DetailedData<object> readData)

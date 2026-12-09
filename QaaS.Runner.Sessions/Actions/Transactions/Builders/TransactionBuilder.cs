@@ -595,35 +595,21 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 context.Logger,
                 timeout
             );
-            var isTemporal = type is TemporalTransactorConfig;
-            ITransactionExecutor executor;
-            if (isTemporal)
+            if (type is TemporalTransactorConfig && (SendEmptyRequest || InputSerialize is not null || OutputDeserialize is not null))
             {
-                if (SendEmptyRequest || InputSerialize is not null || OutputDeserialize is not null)
-                {
-                    throw new InvalidOperationException(
-                        "Temporal transactions use the Temporal data converter and require a data source; "
-                            + "SendEmptyRequest, InputSerialize, and OutputDeserialize are not supported."
-                    );
-                }
-
-                executor = new AsyncTransactionExecutor(
-                    context.GetSessionActionOverrides()?.AsyncTransaction?.Invoke(overrideRequest)
-                    ?? TransactorFactory.CreateAsyncTransactor(type, context.Logger, timeout)
+                throw new InvalidOperationException(
+                    "Temporal transactions use the Temporal data converter and require a data source; "
+                        + "SendEmptyRequest, InputSerialize, and OutputDeserialize are not supported."
                 );
             }
 
-            else
-            {
-                executor = new SyncTransactionExecutor(
-                    context.GetSessionActionOverrides()?.Transaction?.Invoke(overrideRequest)
-                    ?? TransactorFactory.CreateTransactor(type, context.Logger, timeout)
-                );
-            }
+            var transactor =
+                context.GetSessionActionOverrides()?.Transaction?.Invoke(overrideRequest)
+                ?? TransactorFactory.CreateTransactor(type, context.Logger, timeout);
 
             return new Transaction(
                 Name!,
-                executor,
+                transactor,
                 Stage,
                 InputDataFilter,
                 OutputDataFilter,
@@ -632,13 +618,13 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 Parallel?.Parallelism,
                 Iterations,
                 SleepTimeMs,
-                isTemporal ? null : InputSerialize?.Serializer,
-                isTemporal ? null : OutputDeserialize?.Deserializer,
+                InputSerialize?.Serializer,
+                OutputDeserialize?.Deserializer,
                 deserializerSpecificType,
                 DataSourcePatterns,
                 DataSourceNames,
                 context.Logger,
-                !isTemporal && SendEmptyRequest
+                SendEmptyRequest
             );
         }
         catch (Exception e)

@@ -20,45 +20,12 @@ public partial class TransactionBuilder : IValidatableObject
         var hasNonEmptyDataSourceSelectors =
             DataSourceNames is { Length: > 0 } || DataSourcePatterns is { Length: > 0 };
 
-        var temporalRestrictions = new List<ValidationResult>();
-        if (Temporal is not null)
-        {
-            if (SendEmptyRequest)
-            {
-                temporalRestrictions.Add(
-                    new ValidationResult(
-                        $"The {nameof(SendEmptyRequest)} field is not supported for Temporal transactions.",
-                        [nameof(SendEmptyRequest), nameof(Temporal)]
-                    )
-                );
-            }
-
-            if (InputSerialize is not null)
-            {
-                temporalRestrictions.Add(
-                    new ValidationResult(
-                        $"The {nameof(InputSerialize)} field is not supported for Temporal transactions because Temporal owns payload conversion.",
-                        [nameof(InputSerialize), nameof(Temporal)]
-                    )
-                );
-            }
-
-            if (OutputDeserialize is not null)
-            {
-                temporalRestrictions.Add(
-                    new ValidationResult(
-                        $"The {nameof(OutputDeserialize)} field is not supported for Temporal transactions because Temporal owns payload conversion.",
-                        [nameof(OutputDeserialize), nameof(Temporal)]
-                    )
-                );
-            }
-        }
-
+        var validationResults = new List<ValidationResult>();
         if (!SendEmptyRequest)
         {
             if (!hasConfiguredDataSourceSelectors)
             {
-                temporalRestrictions.Add(
+                validationResults.Add(
                     new ValidationResult(
                         $"At least one of {nameof(DataSourceNames)} or {nameof(DataSourcePatterns)} must be configured unless {nameof(SendEmptyRequest)} is enabled.",
                         [nameof(DataSourceNames), nameof(DataSourcePatterns)]
@@ -66,10 +33,32 @@ public partial class TransactionBuilder : IValidatableObject
                 );
             }
 
-            return temporalRestrictions;
+            if (Temporal != null)
+            {
+                if (InputSerialize != null)
+                {
+                    validationResults.Add(
+                        new ValidationResult(
+                            $"The {nameof(InputSerialize)} field is not supported for Temporal transactions.",
+                            [nameof(Temporal), nameof(InputSerialize)]
+                        )
+                    );
+                }
+
+                if (OutputDeserialize != null)
+                {
+                    validationResults.Add(
+                        new ValidationResult(
+                            $"The {nameof(OutputDeserialize)} field is not supported for Temporal transactions.",
+                            [nameof(Temporal), nameof(OutputDeserialize)]
+                        )
+                    );
+                }
+            }
+
+            return validationResults;
         }
 
-        var validationResults = temporalRestrictions;
         if (hasNonEmptyDataSourceSelectors)
         {
             validationResults.Add(

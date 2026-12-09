@@ -10,6 +10,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
 using QaaS.Framework.Protocols.ConfigurationObjects.Http;
 using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
+using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
@@ -521,65 +522,6 @@ public class TransactionBuilderTests
         Assert.That(builder.SendEmptyRequest, Is.False);
         Assert.That(builder.Http, Is.Null);
         Assert.That(builder.Grpc, Is.Null);
-        Assert.That(builder.Temporal, Is.Null);
-    }
-
-    [Test]
-    public void Configure_Temporal_ShouldStoreOnlyTemporalConfiguration()
-    {
-        var config = CreateTemporalConfig();
-        var builder = new TransactionBuilder().Configure(config);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(builder.Temporal, Is.SameAs(config));
-            Assert.That(builder.Http, Is.Null);
-            Assert.That(builder.Grpc, Is.Null);
-        });
-    }
-
-    [Test]
-    public void Validate_TemporalWithRunnerSerializers_ShouldBeInvalid()
-    {
-        var builder = new TransactionBuilder()
-            .Named("temporal")
-            .WithTimeout(1000)
-            .AddDataSource("source")
-            .Configure(CreateTemporalConfig())
-            .WithSerializer(new SerializeConfig())
-            .WithDeserializer(new DeserializeConfig());
-
-        var validationResults = Validate(builder);
-
-        Assert.That(validationResults, Has.Count.EqualTo(2));
-        Assert.That(
-            validationResults,
-            Has.All.Matches<ValidationResult>(result =>
-                result.MemberNames.Contains(nameof(TransactionBuilder.Temporal))
-            )
-        );
-    }
-
-    [Test]
-    public void Build_Temporal_ShouldCreateAsyncTransaction()
-    {
-        var builder = new TransactionBuilder()
-            .Named("temporal")
-            .WithTimeout(1000)
-            .AddDataSource("source")
-            .Configure(CreateTemporalConfig());
-
-        var result = builder.Build(_context, _actionFailures, _sessionName);
-        var executor = typeof(Sessions.Actions.Transactions.Transaction)
-            .GetField("_executor", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(result);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(result, Is.Not.Null);
-            Assert.That(executor, Is.Not.Null);
-            Assert.That(executor!.GetType().Name, Is.EqualTo("AsyncTransactionExecutor"));
-        });
     }
 
     [Test]
@@ -672,6 +614,49 @@ public class TransactionBuilderTests
         Assert.That(_actionFailures, Is.Not.Empty);
     }
 
+    [Test]
+    public void Build_Temporal_UsesTheStandardTransactorPath()
+    {
+        var builder = new TransactionBuilder()
+            .Named("temporal")
+            .WithTimeout(1000)
+            .AddDataSource("source")
+            .Configure(CreateTemporalConfig());
+
+        var result = builder.Build(_context, _actionFailures, _sessionName);
+        var transactor = typeof(Sessions.Actions.Transactions.Transaction)
+            .GetField("_transactor", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(result);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.Not.Null);
+            Assert.That(transactor, Is.TypeOf<TemporalProtocol>());
+        });
+    }
+
+    [Test]
+    public void Validate_TemporalWithRunnerSerializers_ShouldBeInvalid()
+    {
+        var builder = new TransactionBuilder()
+            .Named("temporal")
+            .WithTimeout(1000)
+            .AddDataSource("source")
+            .Configure(CreateTemporalConfig())
+            .WithSerializer(new SerializeConfig())
+            .WithDeserializer(new DeserializeConfig());
+
+        var validationResults = Validate(builder);
+
+        Assert.That(validationResults, Has.Count.EqualTo(2));
+        Assert.That(
+            validationResults,
+            Has.All.Matches<ValidationResult>(result =>
+                result.MemberNames.Contains(nameof(TransactionBuilder.Temporal))
+            )
+        );
+    }
+
     private static List<ValidationResult> Validate(TransactionBuilder builder)
     {
         var validationResults = new List<ValidationResult>();
@@ -699,8 +684,8 @@ public class TransactionBuilderTests
         Endpoint = "localhost:7233",
         Namespace = "default",
         TaskQueue = "qaas",
-        ActivityName = "qaas-activity",
-        ScheduleToCloseTimeoutMs = 5000,
-        S3 = new TemporalS3Config { Bucket = "temporal" },
+        ActivityName = "ProcessRequest",
+        ScheduleToCloseTimeoutMs = 120_000,
+        S3 = new TemporalS3Config { Bucket = "payloads" },
     };
 }

@@ -216,8 +216,7 @@ public static class SessionExtensions
     {
         var actionType = action.GetType().Name;
         var actionName = action.Name;
-        action.SetFailureSink(actionFailures, sessionName);
-        return Task.Run(async () =>
+        return Task.Run(() =>
         {
             try
             {
@@ -227,10 +226,7 @@ public static class SessionExtensions
                     actionName,
                     sessionName
                 );
-                return new Tuple<Action, InternalCommunicationData<object>>(
-                    action,
-                    await action.ActAsync().ConfigureAwait(false)
-                );
+                return new Tuple<Action, InternalCommunicationData<object>>(action, action.Act());
             }
             catch (Exception e)
             {

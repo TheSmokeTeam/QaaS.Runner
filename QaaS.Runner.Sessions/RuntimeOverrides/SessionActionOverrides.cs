@@ -36,8 +36,6 @@ internal sealed class SessionActionOverrides
 
     public Func<TransactionOverrideRequest, ITransactor>? Transaction { get; init; }
 
-    public Func<TransactionOverrideRequest, IAsyncTransactor>? AsyncTransaction { get; init; }
-
     public Func<CollectorOverrideRequest, IFetcher>? Collector { get; init; }
 
     public Func<MockerCommandOverrideRequest, StagedAction>? MockerCommand { get; init; }

@@ -452,24 +452,6 @@ public class SessionExtensionsTests
     }
 
     [Test]
-    public async Task CreateTaskFromAction_AwaitsAsyncActionLifecycle()
-    {
-        var context = CreationalFunctions.CreateContext(SessionName, []);
-        var failures = new ConcurrentBag<ActionFailure>();
-        var action = new AsyncAction("AsyncAction");
-
-        var result = await SessionExtensions.CreateTaskFromAction(context, action, SessionName, failures);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(result, Is.Not.Null);
-            Assert.That(result!.Item2.Output!.Single()!.Body, Is.EqualTo("async-ok"));
-            Assert.That(action.ActAsyncCalled, Is.True);
-            Assert.That(failures, Is.Empty);
-        });
-    }
-
-    [Test]
     public void CreateTaskFromAction_WhenActionThrows_AppendsFailureAndReturnsNull()
     {
         var context = CreationalFunctions.CreateContext(SessionName, []);
@@ -597,27 +579,6 @@ public class SessionExtensionsTests
             return new InternalCommunicationData
             {
                 Output = [new DetailedData<object> { Body = "ok" }],
-            };
-        }
-    }
-
-    private sealed class AsyncAction(string name) : SessionAction(name, Globals.Logger)
-    {
-        public bool ActAsyncCalled { get; private set; }
-
-        internal override InternalCommunicationData Act() => throw new InvalidOperationException(
-            "The synchronous action path should not be called."
-        );
-
-        internal override async Task<InternalCommunicationData> ActAsync(
-            CancellationToken cancellationToken = default
-        )
-        {
-            await Task.Yield();
-            ActAsyncCalled = true;
-            return new InternalCommunicationData
-            {
-                Output = [new DetailedData<object> { Body = "async-ok" }],
             };
         }
     }
