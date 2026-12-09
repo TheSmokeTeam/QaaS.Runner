@@ -143,7 +143,6 @@ public class Transaction : StagedAction
     }
 
     /// <summary>Releases the transaction's worker limit and factory-owned protocol resources.</summary>
-    /// <qaas-docs group="Runtime" subgroup="Transactions" />
     public override void Dispose()
     {
         _ownedResource?.Dispose();
