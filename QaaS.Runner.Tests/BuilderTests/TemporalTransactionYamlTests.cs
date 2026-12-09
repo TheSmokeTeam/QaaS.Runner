@@ -1,0 +1,46 @@
+using Moq;
+using NUnit.Framework;
+using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
+using QaaS.Framework.Protocols.Protocols;
+using QaaS.Framework.SDK.ContextObjects;
+using QaaS.Runner.Sessions.RuntimeOverrides;
+
+namespace QaaS.Runner.Tests.BuilderTests;
+
+[TestFixture]
+public class TemporalTransactionYamlTests
+{
+    [Test]
+    public void Build_NativeTemporalYaml_RequiresNoLiveServer()
+    {
+        using var runner = Bootstrap.New([
+            "act",
+            "TestData/temporal-activity.qaas.yaml",
+            "--no-process-exit",
+            "--no-env",
+            "--send-logs",
+            "false",
+        ]);
+        TemporalTransactorConfig? selectedProtocol = null;
+        var context = new InternalContext
+        {
+            InternalGlobalDict = new Dictionary<string, object?>(),
+        };
+        context.SetSessionActionOverrides(
+            new SessionActionOverrides
+            {
+                Transaction = request =>
+                {
+                    selectedProtocol = request.Configuration as TemporalTransactorConfig;
+                    return Mock.Of<ITransactor>();
+                },
+            }
+        );
+        var builder = runner.ExecutionBuilders.Single();
+        builder.WithGlobalDict(context.InternalGlobalDict);
+        using var execution = builder.Build();
+        Assert.That(selectedProtocol?.TaskQueue, Is.EqualTo("qaas-native"));
+        Assert.That(selectedProtocol?.ActivityName, Is.EqualTo("Echo"));
+        Assert.That(selectedProtocol?.ScheduleToCloseTimeoutMs, Is.EqualTo(30000));
+    }
+}

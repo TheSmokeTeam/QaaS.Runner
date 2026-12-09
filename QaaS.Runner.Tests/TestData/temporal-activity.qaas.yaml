@@ -1,0 +1,20 @@
+MetaData:
+  Team: regression
+  System: runner
+
+DataSources:
+  - Name: request-data
+    Generator: RegressionPayloadGenerator
+
+Sessions:
+  - Name: temporal-round-trip
+    Transactions:
+      - Name: echo
+        TimeoutMs: 3000
+        DataSourceNames: [request-data]
+        Temporal:
+          TargetHost: localhost:7233
+          Namespace: default
+          TaskQueue: qaas-native
+          ActivityName: Echo
+          ScheduleToCloseTimeoutMs: 30000

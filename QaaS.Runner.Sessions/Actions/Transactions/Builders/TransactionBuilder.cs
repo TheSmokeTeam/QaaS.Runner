@@ -8,6 +8,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
 using QaaS.Framework.Protocols.ConfigurationObjects.Http;
+using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Session;
@@ -122,6 +123,11 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
 
     [Description("Invokes a Grpc Method")]
     internal GrpcTransactorConfig? Grpc { get; set; }
+
+    [Description(
+        "Starts one named standalone Temporal activity per input and waits for its decoded result"
+    )]
+    internal TemporalTransactorConfig? Temporal { get; set; }
 
     /// <summary>
     /// Sets the name used for the current Runner transaction builder instance.
@@ -497,7 +503,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var currentConfig = (ITransactorConfig?)Http ?? Grpc;
+        var currentConfig = (ITransactorConfig?)Http ?? (ITransactorConfig?)Grpc ?? Temporal;
         if (configuration is ITransactorConfig typedConfiguration)
         {
             return Configure(
@@ -521,6 +527,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         Http = null;
         Grpc = null;
+        Temporal = null;
         return this;
     }
 
@@ -542,6 +549,9 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
             case GrpcTransactorConfig grpcTransactorConfig:
                 Grpc = grpcTransactorConfig;
                 break;
+            case TemporalTransactorConfig temporal:
+                Temporal = temporal;
+                break;
         }
 
         return this;
@@ -558,9 +568,10 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     )
     {
         ITransactorConfig? type = null;
+        IDisposable? ownedResource = null;
         try
         {
-            var allTypes = new List<ITransactorConfig?> { Http, Grpc };
+            var allTypes = new List<ITransactorConfig?> { Http, Grpc, Temporal };
             type =
                 allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
@@ -578,6 +589,15 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 );
             }
 
+            if (type is TemporalTransactorConfig)
+            {
+                var errors = Validate(new ValidationContext(this)).ToArray();
+                if (errors.Length > 0)
+                    throw new ValidationException(
+                        string.Join(" ", errors.Select(error => error.ErrorMessage))
+                    );
+            }
+
             var timeout = TimeSpan.FromMilliseconds(TimeoutMs!.Value);
             var deserializerSpecificType = OutputDeserialize?.SpecificType?.GetConfiguredType();
 
@@ -587,9 +607,16 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 context.Logger,
                 timeout
             );
+            var policies = PolicyBuilder.BuildPolicies(Policies);
+            var suppliedTransactor = context
+                .GetSessionActionOverrides()
+                ?.Transaction?.Invoke(overrideRequest);
             var transactor =
-                context.GetSessionActionOverrides()?.Transaction?.Invoke(overrideRequest)
+                suppliedTransactor
                 ?? TransactorFactory.CreateTransactor(type, context.Logger, timeout);
+
+            if (suppliedTransactor == null)
+                ownedResource = transactor as IDisposable;
 
             return new Transaction(
                 Name!,
@@ -597,7 +624,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 Stage,
                 InputDataFilter,
                 OutputDataFilter,
-                PolicyBuilder.BuildPolicies(Policies),
+                policies,
                 Loop,
                 Parallel?.Parallelism,
                 Iterations,
@@ -608,11 +635,13 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 DataSourcePatterns,
                 DataSourceNames,
                 context.Logger,
-                SendEmptyRequest
+                SendEmptyRequest,
+                ownedResource
             );
         }
         catch (Exception e)
         {
+            ownedResource?.Dispose();
             actionFailures.AppendActionFailure(
                 e,
                 sessionName,

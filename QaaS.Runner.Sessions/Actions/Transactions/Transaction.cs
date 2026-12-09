@@ -39,6 +39,7 @@ public class Transaction : StagedAction
     private readonly ISerializer? _serializer;
     private readonly bool _sendEmptyRequest;
     private readonly ITransactor _transactor;
+    private readonly IDisposable? _ownedResource;
 
     private IEnumerable<Data<object>>? _generatedData;
     private IterableSerializableDataIterator _iterableSerializableSaveIterator = default!;
@@ -81,8 +82,7 @@ public class Transaction : StagedAction
             dataSourceNames,
             logger,
             false
-        )
-    { }
+        ) { }
 
     internal Transaction(
         string name,
@@ -101,11 +101,13 @@ public class Transaction : StagedAction
         string[]? dataSourcePatterns,
         string[]? dataSourceNames,
         ILogger logger,
-        bool sendEmptyRequest
+        bool sendEmptyRequest,
+        IDisposable? ownedResource = null
     )
         : base(name, stage, policies, logger)
     {
         _transactor = transactor;
+        _ownedResource = ownedResource;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -138,6 +140,13 @@ public class Transaction : StagedAction
             Name = Name,
             SerializationType = GetOutputCommunicationSerializationType(),
         };
+    }
+
+    public override void Dispose()
+    {
+        _ownedResource?.Dispose();
+        _parallelismSemaphore?.Dispose();
+        base.Dispose();
     }
 
     public void InitializeIterableSerializableSaveIterator(
@@ -249,10 +258,11 @@ public class Transaction : StagedAction
     /// <returns>True if should continue and false if not.</returns>
     private bool Transact(InternalCommunicationData<object> actData)
     {
+        var iterationOffset = _iterableSerializableSaveIterator.IteratedData.Count;
         var indexedDataToTransact = _iterableSerializableSaveIterator
-            .IterateEnumerable()
-            .Select((data, pairIndex) => (data, pairIndex));
-        // Parallel execution materializes input before workers index into IteratedData.
+            .IterateWithOriginal()
+            .Select((data, pairIndex) => (data.Original, data.Serialized, pairIndex));
+        // Parallel execution materializes input before starting workers.
         // Sequential execution enumerates the input lazily.
         if (_parallelism != null)
             indexedDataToTransact = indexedDataToTransact.ToList();
@@ -267,38 +277,39 @@ public class Transaction : StagedAction
                     try
                     {
                         _parallelismSemaphore?.Wait();
-                        transactionData = _transactor.Transact(item.data);
+                        transactionData = _transactor.Transact(item.Serialized);
                     }
                     finally
                     {
                         _parallelismSemaphore?.Release();
                     }
 
-                    var iteratedDataItem =
-                        _iterableSerializableSaveIterator.GetDataBeforeSerialization(
-                            item.pairIndex
-                        );
+                    var sent = transactionData.Item1;
+                    var input = item.Original.CloneDetailed(sent.Timestamp);
+                    var matchIndex = item.pairIndex;
+                    if (_transactor is TemporalProtocol)
+                    {
+                        // Temporal repeats carry distinct execution references across source passes.
+                        input = input with
+                        {
+                            MetaData = sent.MetaData,
+                        };
+                        matchIndex = checked(iterationOffset + item.pairIndex);
+                    }
 
                     LogData(
                         actData,
-                        iteratedDataItem
-                            .CloneDetailed(transactionData.Item1.Timestamp)
-                            .AddIoMatchIndexToDetailedData(item.pairIndex),
+                        input.AddIoMatchIndexToDetailedData(matchIndex),
                         InputOutputState.OnlyInput
                     );
-                    var response = transactionData.Item2?.AddIoMatchIndexToDetailedData(
-                        item.pairIndex
-                    );
-                    if (response != null)
-                    {
+                    if (transactionData.Item2 is { } response)
                         LogData(
                             actData,
                             response
-                                .CloneDetailed(transactionData.Item2?.Timestamp)
-                                .AddIoMatchIndexToDetailedData(item.pairIndex),
+                                .CloneDetailed(response.Timestamp)
+                                .AddIoMatchIndexToDetailedData(matchIndex),
                             InputOutputState.OnlyOutput
                         );
-                    }
 
                     if (Policies != null)
                     {

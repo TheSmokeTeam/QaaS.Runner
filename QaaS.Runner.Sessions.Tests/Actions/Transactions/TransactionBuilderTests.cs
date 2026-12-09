@@ -4,18 +4,23 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Moq;
 using NUnit.Framework;
 using QaaS.Framework.Configurations.CustomValidationAttributes;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
 using QaaS.Framework.Protocols.ConfigurationObjects.Http;
+using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
+using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Session;
+using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects.RunningSessionsObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Runner;
 using QaaS.Runner.Sessions.Actions.Transactions.Builders;
+using QaaS.Runner.Sessions.RuntimeOverrides;
 using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
@@ -610,6 +615,114 @@ public class TransactionBuilderTests
 
         Assert.That(result, Is.Null);
         Assert.That(_actionFailures, Is.Not.Empty);
+    }
+
+    [Test]
+    public void TemporalConfiguration_ClonesNestedStorageAndSwitchesProtocols()
+    {
+        var builder = CreateHttpBuilder()
+            .Configure(
+                new TemporalTransactorConfig
+                {
+                    TargetHost = "localhost:7233",
+                    Namespace = "default",
+                    TaskQueue = "queue",
+                    ActivityName = "Echo",
+                    ScheduleToCloseTimeoutMs = 5000,
+                    S3 = new() { StorageBucket = "original" },
+                }
+            )
+            .AddDataSource("requests");
+        var clone = builder.Clone().UpdateConfiguration(new { TaskQueue = "changed" });
+        clone.Temporal!.S3!.StorageBucket = "clone";
+        Assert.Multiple(() =>
+        {
+            Assert.That(builder.Http, Is.Null);
+            Assert.That(builder.Temporal!.TaskQueue, Is.EqualTo("queue"));
+            Assert.That(builder.Temporal.S3!.StorageBucket, Is.EqualTo("original"));
+            Assert.That(clone.Temporal.TaskQueue, Is.EqualTo("changed"));
+            Assert.That(clone.Temporal.ActivityName, Is.EqualTo("Echo"));
+        });
+        clone.Configure(new GrpcTransactorConfig());
+        Assert.That(clone.Temporal, Is.Null);
+        Assert.That(clone.Grpc, Is.Not.Null);
+    }
+
+    [TestCase("InputSerialize")]
+    [TestCase("OutputDeserialize")]
+    [TestCase("TimeoutMs")]
+    [TestCase("SendEmptyRequest")]
+    [TestCase("Http")]
+    public void TemporalConfiguration_RejectsIncompatibleOptions(string option)
+    {
+        var builder = new TransactionBuilder()
+            .Named("echo")
+            .WithTimeout(1000)
+            .AddDataSource("input")
+            .Configure(
+                new TemporalTransactorConfig
+                {
+                    TargetHost = "localhost:7233",
+                    Namespace = "default",
+                    TaskQueue = "queue",
+                    ActivityName = "Echo",
+                    ScheduleToCloseTimeoutMs = 5000,
+                }
+            );
+        switch (option)
+        {
+            case "InputSerialize":
+                builder.WithSerializer(new());
+                break;
+            case "OutputDeserialize":
+                builder.WithDeserializer(new());
+                break;
+            case "TimeoutMs":
+                builder.WithTimeout(0);
+                break;
+            case "SendEmptyRequest":
+                builder.WithEmptyRequest();
+                break;
+            case "Http":
+                builder.Http = new HttpTransactorConfig();
+                break;
+        }
+        Assert.That(Validate(builder), Is.Not.Empty);
+        Assert.That(builder.Build(_context, _actionFailures, _sessionName), Is.Null);
+        Assert.That(_actionFailures, Is.Not.Empty);
+    }
+
+    [Test]
+    public void InjectedHttpTransactor_RemainsCallerOwnedAndKeepsPerIterationIndexes()
+    {
+        var supplied = new Mock<ITransactor>();
+        var disposable = supplied.As<IDisposable>();
+        var sent = new DetailedData<object>
+        {
+            MetaData = new() { Temporal = new("previous", "run") },
+        };
+        supplied
+            .Setup(t => t.Transact(It.IsAny<Data<object>>()))
+            .Returns(new Tuple<DetailedData<object>, DetailedData<object>?>(sent, sent));
+        _context.SetSessionActionOverrides(
+            new SessionActionOverrides { Transaction = _ => supplied.Object }
+        );
+        var builder = CreateHttpBuilder().WithEmptyRequest().WithIterations(2);
+        using (var action = builder.Build(_context, _actionFailures, _sessionName))
+        {
+            Assert.That(action, Is.Not.Null);
+            action!.InitializeIterableSerializableSaveIterator([], []);
+            var result = action.Act();
+            Assert.That(
+                result.Input!.Select(item => item.MetaData!.IoMatchIndex),
+                Is.EqualTo(new int?[] { 0, 0 })
+            );
+        }
+        Assert.That(
+            builder.WithParallelism(0).Build(_context, _actionFailures, _sessionName),
+            Is.Null
+        );
+        disposable.Verify(t => t.Dispose(), Times.Never);
     }
 
     private static List<ValidationResult> Validate(TransactionBuilder builder)
