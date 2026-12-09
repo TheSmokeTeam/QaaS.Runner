@@ -747,12 +747,13 @@ public class TransactionBuilderTests
             ScheduleToCloseTimeoutMs = 5000,
         };
         var client = new Mock<ITemporalClient>(MockBehavior.Strict);
+        Func<TemporalClientConnectOptions, ITemporalClient> createClient = _ => client.Object;
         using var protocol = (TemporalProtocol)
             Activator.CreateInstance(
                 typeof(TemporalProtocol),
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 null,
-                [config, _context.Logger, TimeSpan.FromSeconds(5), client.Object],
+                [config, _context.Logger, TimeSpan.FromSeconds(5), createClient],
                 null
             )!;
         _context.SetSessionActionOverrides(
