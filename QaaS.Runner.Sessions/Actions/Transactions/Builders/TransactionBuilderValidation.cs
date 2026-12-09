@@ -22,7 +22,7 @@ public partial class TransactionBuilder : IValidatableObject
 
         if (Temporal != null)
         {
-            if (SendEmptyRequest || Http != null || Grpc != null)
+            if (SendEmptyRequest || GetConfiguredProtocols().Length > 1)
                 yield return new ValidationResult(
                     "Temporal requires a data-driven transaction with exactly one protocol.",
                     [nameof(Temporal)]

@@ -627,17 +627,7 @@ public class TransactionBuilderTests
     public void TemporalConfiguration_ClonesNestedStorageAndSwitchesProtocols()
     {
         var builder = CreateHttpBuilder()
-            .Configure(
-                new TemporalTransactorConfig
-                {
-                    TargetHost = "localhost:7233",
-                    Namespace = "default",
-                    TaskQueue = "queue",
-                    ActivityName = "Echo",
-                    ScheduleToCloseTimeoutMs = 5000,
-                    S3 = new() { StorageBucket = "original" },
-                }
-            )
+            .Configure(CreateTemporalConfig() with { S3 = new() { StorageBucket = "original" } })
             .AddDataSource("requests");
         var clone = builder.Clone().UpdateConfiguration(new { TaskQueue = "changed" });
         clone.Temporal!.S3!.StorageBucket = "clone";
@@ -666,16 +656,7 @@ public class TransactionBuilderTests
             .Named("echo")
             .WithTimeout(1000)
             .AddDataSource("input")
-            .Configure(
-                new TemporalTransactorConfig
-                {
-                    TargetHost = "localhost:7233",
-                    Namespace = "default",
-                    TaskQueue = "queue",
-                    ActivityName = "Echo",
-                    ScheduleToCloseTimeoutMs = 5000,
-                }
-            );
+            .Configure(CreateTemporalConfig());
         switch (option)
         {
             case "InputSerialize":
@@ -738,14 +719,7 @@ public class TransactionBuilderTests
     [Test]
     public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations()
     {
-        var config = new TemporalTransactorConfig
-        {
-            TargetHost = "localhost:7233",
-            Namespace = "default",
-            TaskQueue = "unit",
-            ActivityName = "Echo",
-            ScheduleToCloseTimeoutMs = 5000,
-        };
+        var config = CreateTemporalConfig();
         var client = new Mock<ITemporalClient>(MockBehavior.Strict);
         Func<TemporalClientConnectOptions, ITemporalClient> createClient = _ => client.Object;
         using var protocol = (TemporalProtocol)
@@ -853,16 +827,7 @@ public class TransactionBuilderTests
             .Named("echo")
             .WithTimeout(500)
             .AddDataSource("requests")
-            .Configure(
-                new TemporalTransactorConfig
-                {
-                    TargetHost = "localhost:7233",
-                    Namespace = "default",
-                    TaskQueue = "unit",
-                    ActivityName = "Echo",
-                    ScheduleToCloseTimeoutMs = 5000,
-                }
-            );
+            .Configure(CreateTemporalConfig());
         using var action = builder.Build(_context, _actionFailures, _sessionName)!;
         Assert.That(_actionFailures, Is.Empty);
         action.InitializeIterableSerializableSaveIterator([], [Requests("request")]);
@@ -882,16 +847,7 @@ public class TransactionBuilderTests
             () => builder.UpdateConfiguration(new { TaskQueue = "unit" }),
             Throws.InvalidOperationException.With.Message.Contains("configuration is not set")
         );
-        builder.Configure(
-            new TemporalTransactorConfig
-            {
-                TargetHost = "localhost:7233",
-                Namespace = "default",
-                TaskQueue = "unit",
-                ActivityName = "Echo",
-                ScheduleToCloseTimeoutMs = 5000,
-            }
-        );
+        builder.Configure(CreateTemporalConfig());
         Assert.That(builder.Build(_context, _actionFailures, _sessionName), Is.Null);
         Assert.That(
             _actionFailures.Single().Reason.Message,
@@ -977,6 +933,16 @@ public class TransactionBuilderTests
         );
         return validationResults;
     }
+
+    private static TemporalTransactorConfig CreateTemporalConfig() =>
+        new()
+        {
+            TargetHost = "localhost:7233",
+            Namespace = "default",
+            TaskQueue = "queue",
+            ActivityName = "Echo",
+            ScheduleToCloseTimeoutMs = 5000,
+        };
 
     private static TransactionBuilder CreateHttpBuilder(HttpMethods method = HttpMethods.Get)
     {

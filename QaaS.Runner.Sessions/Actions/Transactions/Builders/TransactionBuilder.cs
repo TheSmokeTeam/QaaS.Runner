@@ -504,7 +504,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var currentConfig = (ITransactorConfig?)Http ?? (ITransactorConfig?)Grpc ?? Temporal;
+        var currentConfig = GetConfiguredProtocols().FirstOrDefault();
         if (configuration is ITransactorConfig typedConfiguration)
         {
             return Configure(
@@ -522,6 +522,13 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 "Transaction configuration is not set and cannot be inferred from an object patch. Configure a concrete transaction configuration first."
             );
         return Configure(currentConfig.UpdateConfiguration(configuration));
+    }
+
+    /// <summary>Returns the configured protocols in transaction selection order.</summary>
+    private ITransactorConfig[] GetConfiguredProtocols()
+    {
+        ITransactorConfig?[] protocols = [Http, Grpc, Temporal];
+        return protocols.OfType<ITransactorConfig>().ToArray();
     }
 
     private TransactionBuilder Reset()
@@ -572,18 +579,15 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
         IDisposable? ownedResource = null;
         try
         {
-            var allTypes = new List<ITransactorConfig?> { Http, Grpc, Temporal };
+            var protocols = GetConfiguredProtocols();
             type =
-                allTypes.FirstOrDefault(configuredType => configuredType != null)
+                protocols.FirstOrDefault()
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in transaction {Name}"
                 );
-            if (allTypes.Count(config => config != null) > 1)
+            if (protocols.Length > 1)
             {
-                var conflictingConfigs = allTypes
-                    .Where(config => config != null)
-                    .Select(config => config!.GetType().Name)
-                    .ToArray();
+                var conflictingConfigs = protocols.Select(config => config.GetType().Name);
                 throw new InvalidOperationException(
                     $"Multiple configurations provided for Transaction '{Name}': {string.Join(", ", conflictingConfigs)}. "
                         + "Only one type is allowed at a time."
