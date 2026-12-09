@@ -124,7 +124,7 @@ jobs:
 
           function Test-IsTestProject([string]$projectPath) {
             $projectName = [System.IO.Path]::GetFileNameWithoutExtension($projectPath)
-            if ($projectName -like '*.Tests' -or $projectName -like '*.E2ETests') {
+            if ($projectName -like '*.Tests') {
               return $true
             }
 

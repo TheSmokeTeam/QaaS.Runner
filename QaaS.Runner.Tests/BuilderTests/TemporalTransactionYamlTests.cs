@@ -42,5 +42,9 @@ public class TemporalTransactionYamlTests
         Assert.That(selectedProtocol?.TaskQueue, Is.EqualTo("qaas-native"));
         Assert.That(selectedProtocol?.ActivityName, Is.EqualTo("Echo"));
         Assert.That(selectedProtocol?.ScheduleToCloseTimeoutMs, Is.EqualTo(30000));
+        Assert.That(selectedProtocol?.TargetHost, Is.EqualTo("localhost:7233"));
+        Assert.That(selectedProtocol?.Namespace, Is.EqualTo("default"));
+        Assert.That(selectedProtocol?.S3?.Region, Is.EqualTo("eu-west-1"));
+        Assert.That(selectedProtocol?.S3?.StorageBucket, Is.EqualTo("temporal-test"));
     }
 }

@@ -36,10 +36,6 @@ csharpier format <changed-files>
 dotnet run --project QaaS.Runner -- run --configuration-path path/to/test.qaas.yaml
 ```
 
-E2E tests in `QaaS.Runner.E2ETests` require running infrastructure (RabbitMQ,
-SQL, etc.) — they are not part of the default `dotnet test` run unless their
-project is explicitly targeted.
-
 ## Solution layout
 
 | Project | Purpose |
@@ -49,7 +45,6 @@ project is explicitly targeted.
 | `QaaS.Runner.Assertions` | Assertion engine. Builds `IAssertion` hooks into runtime objects, executes them against `SessionData`, owns `AllureReporter` (~35 KB) and the `IReporter` abstraction (Allure + ReportPortal). |
 | `QaaS.Runner.Storage` | Pluggable session-data persistence (FileSystem, S3). Used by `act`/`assert` CLI flows to decouple acting from asserting. |
 | `QaaS.Runner.Infrastructure` | Pure helpers: template rendering, datetime/timezone math, filesystem extensions, context/metadata extensions. Zero behavioural state. |
-| `QaaS.Runner.E2ETests` | Real-protocol round-trip tests (RabbitMQ etc.). |
 | `QaaS.Runner.*.Tests` | NUnit 4.x + Moq unit tests, one project per non-test project above. |
 
 Internal access between projects relies on `InternalsVisibleTo` declared in

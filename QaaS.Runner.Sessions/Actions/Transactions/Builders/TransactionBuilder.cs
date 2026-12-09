@@ -124,6 +124,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     [Description("Invokes a Grpc Method")]
     internal GrpcTransactorConfig? Grpc { get; set; }
 
+    /// <summary>Configures the standalone activity invoked for each selected input.</summary>
     [Description(
         "Starts one named standalone Temporal activity per input and waits for its decoded result"
     )]

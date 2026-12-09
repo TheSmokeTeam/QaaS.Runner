@@ -45,7 +45,6 @@ Out of scope:
 | `QaaS.Runner.Assertions` | Assertion engine, reporters (`AllureReporter`, ReportPortal). | `Framework.SDK`, `Allure.NUnit`, `ReportPortal.*` |
 | `QaaS.Runner.Storage` | FS / S3 session-data persistence. | `Framework.SDK`, `AWSSDK.S3` |
 | `QaaS.Runner.Infrastructure` | Pure helpers (datetime, fs, templating). | None (leaf). |
-| `QaaS.Runner.E2ETests` | Real-protocol round-trip tests. | All siblings + brokers. |
 | `QaaS.Runner.*.Tests` | NUnit unit tests. | Their target project. |
 
 Dependency graph is acyclic; `Infrastructure` is the leaf, `QaaS.Runner` is
