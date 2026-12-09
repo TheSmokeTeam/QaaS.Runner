@@ -15,7 +15,7 @@ the runner spends >95% of its wall time during a real test run.
 Actions/
   Publishers/            — fire-and-forget protocol publishes
   Consumers/             — long-lived listeners (Kafka, RabbitMQ, …)
-  Transactions/          — request-response (HTTP, gRPC, …)
+  Transactions/          — request-response (HTTP, gRPC, Temporal, …)
   Probes/                — lifecycle hooks (setup/teardown)
   Collectors/            — historical collectors (Prometheus, Elastic, …)
   MockerCommands/        — out-of-band commands sent to a paired mocker
@@ -32,7 +32,7 @@ Policies/                — runtime wrappers around Framework policies
 |---|---|
 | `Session` | Launches internal stages in order, awaits all staged action tasks, then runs collectors. |
 | `Stage` | Launches its actions concurrently; before/after delays control launches without waiting for action completion. |
-| `Action` (abstract) | Base for `Publisher` / `Consumer` / `Transaction` / `Probe` / `Collector` / `MockerCommand`. |
+| `Action` (abstract) | Base for `Publisher` / `Consumer` / `Transaction` / `Probe` / `Collector` / `MockerCommand`; exposes a default async adapter for synchronous actions. |
 | `IterableSerializableDataIterator` | Wraps generator output and exposes `IterateEnumerable`, `IterateWithOriginal`, and bounded `ApplyToAll` overloads. |
 | `RunningCommunicationData<T>` | Thread-safe live mirror of action I/O exposed on `InternalContext`. |
 | `*Builder` partials | `*Properties` / `*Logic` / `*Validation`. |
@@ -41,15 +41,22 @@ Policies/                — runtime wrappers around Framework policies
 
 1. Builder validated and `.Build()` invoked → produces `Transaction`.
 2. Stage `Task.Run`s all actions; `Transaction` resolves data sources to a
-   single iterable.
+   single iterable. The stage awaits each action's `ActAsync()` lifecycle.
 3. `ApplyToAll` executes sequentially when `Parallel` is omitted; a configured
    degree sets `ParallelOptions.MaxDegreeOfParallelism`, including degree one.
    Parallel transaction input is materialized before workers start.
-4. For each item: serialise → call protocol `ITransactor.Transact()` →
-   deserialise reply → append to `SessionData.Inputs/Outputs` under a
-   `lock` → evaluate `Policy` chain.
+4. For synchronous transactions, each item is serialise → sent through
+   `ITransactor.Transact()` → deserialised → appended to
+   `SessionData.Inputs/Outputs` under a `lock` → evaluated by the `Policy` chain.
+   Temporal transactions instead pass the item to
+   `IAsyncTransactor.TransactAsync()`; Temporal owns payload conversion, and the
+   transaction connects once per action lifecycle.
 5. On `StopActionException` the iterator exits cleanly (the chain reached a
    stop condition such as `CountPolicy` or `TimeoutPolicy`).
+
+Temporal item failures are recorded with the original input, `IoMatchIndex`, and
+Temporal activity/run metadata when available. A failed item does not abort other
+items in the same async transaction; cancellation from the caller still propagates.
 
 Publishers and transactions support per-action workers through
 `Parallel.Parallelism`; chunk publishers count chunks as worker operations.

@@ -20,20 +20,56 @@ public partial class TransactionBuilder : IValidatableObject
         var hasNonEmptyDataSourceSelectors =
             DataSourceNames is { Length: > 0 } || DataSourcePatterns is { Length: > 0 };
 
+        var temporalRestrictions = new List<ValidationResult>();
+        if (Temporal is not null)
+        {
+            if (SendEmptyRequest)
+            {
+                temporalRestrictions.Add(
+                    new ValidationResult(
+                        $"The {nameof(SendEmptyRequest)} field is not supported for Temporal transactions.",
+                        [nameof(SendEmptyRequest), nameof(Temporal)]
+                    )
+                );
+            }
+
+            if (InputSerialize is not null)
+            {
+                temporalRestrictions.Add(
+                    new ValidationResult(
+                        $"The {nameof(InputSerialize)} field is not supported for Temporal transactions because Temporal owns payload conversion.",
+                        [nameof(InputSerialize), nameof(Temporal)]
+                    )
+                );
+            }
+
+            if (OutputDeserialize is not null)
+            {
+                temporalRestrictions.Add(
+                    new ValidationResult(
+                        $"The {nameof(OutputDeserialize)} field is not supported for Temporal transactions because Temporal owns payload conversion.",
+                        [nameof(OutputDeserialize), nameof(Temporal)]
+                    )
+                );
+            }
+        }
+
         if (!SendEmptyRequest)
         {
-            return hasConfiguredDataSourceSelectors
-                ? []
-                :
-                [
+            if (!hasConfiguredDataSourceSelectors)
+            {
+                temporalRestrictions.Add(
                     new ValidationResult(
                         $"At least one of {nameof(DataSourceNames)} or {nameof(DataSourcePatterns)} must be configured unless {nameof(SendEmptyRequest)} is enabled.",
                         [nameof(DataSourceNames), nameof(DataSourcePatterns)]
-                    ),
-                ];
+                    )
+                );
+            }
+
+            return temporalRestrictions;
         }
 
-        var validationResults = new List<ValidationResult>();
+        var validationResults = temporalRestrictions;
         if (hasNonEmptyDataSourceSelectors)
         {
             validationResults.Add(

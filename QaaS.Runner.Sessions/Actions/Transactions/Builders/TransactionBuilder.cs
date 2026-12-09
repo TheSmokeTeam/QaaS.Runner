@@ -8,6 +8,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
 using QaaS.Framework.Protocols.ConfigurationObjects.Http;
+using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Session;
@@ -122,6 +123,9 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
 
     [Description("Invokes a Grpc Method")]
     internal GrpcTransactorConfig? Grpc { get; set; }
+
+    [Description("Starts a Temporal standalone Activity")]
+    internal TemporalTransactorConfig? Temporal { get; set; }
 
     /// <summary>
     /// Sets the name used for the current Runner transaction builder instance.
@@ -497,7 +501,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var currentConfig = (ITransactorConfig?)Http ?? Grpc;
+        var currentConfig = (ITransactorConfig?)Http ?? (ITransactorConfig?)Grpc ?? Temporal;
         if (configuration is ITransactorConfig typedConfiguration)
         {
             return Configure(
@@ -521,6 +525,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         Http = null;
         Grpc = null;
+        Temporal = null;
         return this;
     }
 
@@ -542,6 +547,9 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
             case GrpcTransactorConfig grpcTransactorConfig:
                 Grpc = grpcTransactorConfig;
                 break;
+            case TemporalTransactorConfig temporalTransactorConfig:
+                Temporal = temporalTransactorConfig;
+                break;
         }
 
         return this;
@@ -560,7 +568,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
         ITransactorConfig? type = null;
         try
         {
-            var allTypes = new List<ITransactorConfig?> { Http, Grpc };
+            var allTypes = new List<ITransactorConfig?> { Http, Grpc, Temporal };
             type =
                 allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
@@ -587,6 +595,38 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 context.Logger,
                 timeout
             );
+            if (type is TemporalTransactorConfig)
+            {
+                if (SendEmptyRequest || InputSerialize is not null || OutputDeserialize is not null)
+                {
+                    throw new InvalidOperationException(
+                        "Temporal transactions use the Temporal data converter and require a data source; "
+                            + "SendEmptyRequest, InputSerialize, and OutputDeserialize are not supported."
+                    );
+                }
+
+                var asyncTransactor =
+                    context.GetSessionActionOverrides()?.AsyncTransaction?.Invoke(overrideRequest)
+                    ?? TransactorFactory.CreateAsyncTransactor(type, context.Logger, timeout);
+
+                return new Transaction(
+                    Name!,
+                    asyncTransactor,
+                    Stage,
+                    InputDataFilter,
+                    OutputDataFilter,
+                    PolicyBuilder.BuildPolicies(Policies),
+                    Loop,
+                    Parallel?.Parallelism,
+                    Iterations,
+                    SleepTimeMs,
+                    deserializerSpecificType,
+                    DataSourcePatterns,
+                    DataSourceNames,
+                    context.Logger
+                );
+            }
+
             var transactor =
                 context.GetSessionActionOverrides()?.Transaction?.Invoke(overrideRequest)
                 ?? TransactorFactory.CreateTransactor(type, context.Logger, timeout);

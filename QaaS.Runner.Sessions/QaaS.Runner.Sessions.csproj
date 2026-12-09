@@ -26,6 +26,10 @@
         <ProjectReference Include="..\QaaS.Runner.Infrastructure\QaaS.Runner.Infrastructure.csproj"/>
     </ItemGroup>
 
+    <ItemGroup Condition="'$(UseLocalFramework)' == 'true'">
+        <ProjectReference Include="..\..\QaaS.Framework\QaaS.Framework.Protocols\QaaS.Framework.Protocols.csproj" />
+    </ItemGroup>
+
     <ItemGroup>
         <None Include="..\README.md" Pack="true" PackagePath="\" Link="README.md" />
     </ItemGroup>

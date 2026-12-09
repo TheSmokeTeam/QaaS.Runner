@@ -7,12 +7,12 @@ Session runtime engine. Contains all action types (publishers, consumers, transa
 
 ### Action Hierarchy
 ```
-Action (abstract) — base: Name, Act(), Dispose()
+Action (abstract) — base: Name, Act(), ActAsync(), Dispose()
   └─ StagedAction (abstract) — adds: Stage, Policies, ExportRunningCommunicationData(), LogData()
        ├─ BasePublisher (abstract) — adds: Parallelism, SemaphoreSlim, ApplyToAll
        │    ├─ Publisher — single-message send via ISender
        │    └─ ChunkPublisher — batch send via IChunkSender
-       ├─ Transaction — request/response via ITransactor, supports Parallelism
+       ├─ Transaction — request/response via ITransactor or IAsyncTransactor, supports Parallelism
        ├─ BaseConsumer (abstract)
        │    ├─ Consumer — single-message read via IReader
        │    └─ ChunkConsumer — batch read via IChunkReader
@@ -23,7 +23,8 @@ Action (abstract) — base: Name, Act(), Dispose()
 ### Session Execution Flow
 1. `SessionBuilder.Build()` creates all actions and groups them into `Stage` objects by stage number
 2. `Session.RunAsync()` iterates stages in order; within each stage, all actions run concurrently
-3. Each action's `Act()` method processes data and returns `InternalCommunicationData<object>`
+3. Each action runs through `ActAsync()`; synchronous actions use the default adapter and
+   asynchronous transactions await their protocol calls without blocking worker threads
 4. Results are aggregated into `SessionData` with inputs/outputs
 
 ### Parallelism Pattern (Publishers & Transactions)
@@ -50,6 +51,21 @@ Action (abstract) — base: Name, Act(), Dispose()
 - `Parallel` — `{ Parallelism: int }` — controls concurrent execution count
 - `Chunks` — `{ ChunkSize: int }` — controls batch size for chunk publishers
 - `OrderedActions` — enum defining default stage order: Consumers=0, Publishers=1, Transactions=2, Probes=3, MockerCommands=4
+- `TemporalTransactorConfig` — configures an asynchronous Temporal standalone Activity transaction;
+  Temporal owns payload conversion and external S3 storage, so Runner serializer/deserializer fields
+  are not combined with this protocol
+
+### Async transaction lifecycle
+
+- Temporal transactions use `IAsyncTransactor` and `IAsyncConnectable`. The action connects once before
+  its iterations and disconnects in a `finally` block after the last item or cancellation.
+- `TimeoutMs` is the local Runner wait timeout. Temporal's `ScheduleToCloseTimeoutMs`, optional
+  `ScheduleToStartTimeoutMs`, and optional `StartToCloseTimeoutMs` remain remote Activity limits.
+- Per-item Activity failures and local wait timeouts are captured as failed transaction inputs with
+  `IoMatchIndex` and Temporal activity/run metadata; other items continue. Caller cancellation is
+  propagated and does not become a per-item failure.
+- Async transaction items use the existing `Parallel.Parallelism` bound. Shared communication data and
+  failure collections are synchronized by the same action-level conventions as synchronous actions.
 
 ## Builder Conventions
 - Partial classes split across `*Properties.cs` (YAML-bindable properties), `*Logic.cs` (fluent API + Build), `*Validation.cs` (IValidatableObject)

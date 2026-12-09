@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -439,6 +440,153 @@ public class TransactionTests
     }
 
     [Test]
+    public async Task ActAsync_ConnectsOnce_ContinuesAfterItemFailure_AndPreservesMatchIndexes()
+    {
+        var inputItems = new[] { "slow", "fail", "fast" }
+            .Select(body => new Data<object> { Body = body })
+            .ToList();
+        var asyncTransactor = new AsyncTransactorStub(async input =>
+        {
+            var body = (string)input.Body!;
+            await Task.Delay(body == "slow" ? 40 : 5);
+            if (body == "fail")
+            {
+                throw new TemporalActivityFailedException(
+                    "activity-fail",
+                    "run-fail",
+                    new Exception("worker failed")
+                );
+            }
+
+            return new Tuple<DetailedData<object>, DetailedData<object>?>(
+                new DetailedData<object>
+                {
+                    Body = body,
+                    MetaData = input.MetaData,
+                    Timestamp = DateTime.UtcNow,
+                },
+                new DetailedData<object>
+                {
+                    Body = $"{body}-output",
+                    MetaData = input.MetaData,
+                    Timestamp = DateTime.UtcNow,
+                }
+            );
+        });
+        var transaction = new Sessions.Actions.Transactions.Transaction(
+            "AsyncTemporal",
+            asyncTransactor,
+            0,
+            new DataFilter { Body = true, Timestamp = true, MetaData = true },
+            new DataFilter { Body = true, Timestamp = true, MetaData = true },
+            null,
+            false,
+            2,
+            1,
+            0,
+            null,
+            null,
+            ["source"],
+            Globals.Logger
+        );
+        var failures = new ConcurrentBag<ActionFailure>();
+        transaction.SetFailureSink(failures, "TestSession");
+
+        transaction.InitializeIterableSerializableSaveIterator(
+            [],
+            [
+                new DataSource
+                {
+                    Name = "source",
+                    DataSourceList = ImmutableList<DataSource>.Empty,
+                    Generator = new ListItemGenerator(inputItems),
+                },
+            ]
+        );
+
+        var result = await transaction.ActAsync();
+        var failedInput = result.Input!.Single(item => Equals(item.Body, "fail"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(asyncTransactor.ConnectCount, Is.EqualTo(1));
+            Assert.That(asyncTransactor.DisconnectCount, Is.EqualTo(1));
+            Assert.That(asyncTransactor.Inputs, Has.Count.EqualTo(3));
+            Assert.That(result.Input, Has.Count.EqualTo(3));
+            Assert.That(result.Output, Has.Count.EqualTo(2));
+            Assert.That(
+                result.Output!.Where(item => item is not null).Select(item => item!.MetaData!.IoMatchIndex),
+                Is.EquivalentTo(new[] { 0, 2 })
+            );
+            Assert.That(failedInput.MetaData?.Temporal?.ActivityId, Is.EqualTo("activity-fail"));
+            Assert.That(failedInput.MetaData?.Temporal?.RunId, Is.EqualTo("run-fail"));
+            Assert.That(failedInput.MetaData?.IoMatchIndex, Is.EqualTo(1));
+            Assert.That(failures, Has.Count.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task ActAsync_StopsCleanlyWhenPolicyStopsTheAction()
+    {
+        var inputItems = new[] { "first", "second" }
+            .Select(body => new Data<object> { Body = body })
+            .ToList();
+        var asyncTransactor = new AsyncTransactorStub(input =>
+            Task.FromResult(
+                new Tuple<DetailedData<object>, DetailedData<object>?>(
+                    new DetailedData<object>
+                    {
+                        Body = input.Body,
+                        Timestamp = DateTime.UtcNow,
+                    },
+                    null
+                )
+            )
+        );
+        var transaction = new Sessions.Actions.Transactions.Transaction(
+            "AsyncTemporalPolicy",
+            asyncTransactor,
+            0,
+            new DataFilter { Body = true, Timestamp = true, MetaData = true },
+            new DataFilter { Body = true, Timestamp = true, MetaData = true },
+            new CountPolicy(1),
+            false,
+            null,
+            1,
+            0,
+            null,
+            null,
+            ["source"],
+            Globals.Logger
+        );
+        var failures = new ConcurrentBag<ActionFailure>();
+        transaction.SetFailureSink(failures, "TestSession");
+        transaction.InitializeIterableSerializableSaveIterator(
+            [],
+            [
+                new DataSource
+                {
+                    Name = "source",
+                    DataSourceList = ImmutableList<DataSource>.Empty,
+                    Generator = new ListItemGenerator(inputItems),
+                },
+            ]
+        );
+
+        var result = await transaction.ActAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(asyncTransactor.ConnectCount, Is.EqualTo(1));
+            Assert.That(asyncTransactor.DisconnectCount, Is.EqualTo(1));
+            Assert.That(asyncTransactor.Inputs, Has.Count.EqualTo(1));
+            Assert.That(result.Input, Has.Count.EqualTo(1));
+            Assert.That(result.Output, Is.Empty);
+            Assert.That(failures, Is.Empty);
+        });
+    }
+
+    [Test]
     public void Act_WithBinaryOutputDeserializerAndNoSpecificType_DeserializesToOriginalPayloadType()
     {
         var payload = new BinaryPayload { Value = "transaction-output" };
@@ -616,6 +764,52 @@ public class TransactionTests
         )
         {
             return [new Data<object> { Body = "request" }];
+        }
+    }
+
+    private sealed class ListItemGenerator(IReadOnlyList<Data<object>> items) : IGenerator
+    {
+        public Context Context { get; set; } = null!;
+
+        public List<ValidationResult>? LoadAndValidateConfiguration(IConfiguration configuration) => [];
+
+        public IEnumerable<Data<object>> Generate(
+            IImmutableList<SessionData> sessionDataList,
+            IImmutableList<DataSource> dataSourceList
+        ) => items;
+    }
+
+    private sealed class AsyncTransactorStub(
+        Func<Data<object>, Task<Tuple<DetailedData<object>, DetailedData<object>?>>> transact
+    ) : IAsyncTransactor, IAsyncConnectable
+    {
+        public int ConnectCount { get; private set; }
+        public int DisconnectCount { get; private set; }
+        public List<Data<object>> Inputs { get; } = [];
+
+        public SerializationType? GetInputCommunicationSerializationType() => null;
+
+        public SerializationType? GetOutputCommunicationSerializationType() => null;
+
+        public Task ConnectAsync(CancellationToken cancellationToken = default)
+        {
+            ConnectCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync(CancellationToken cancellationToken = default)
+        {
+            DisconnectCount++;
+            return Task.CompletedTask;
+        }
+
+        public async Task<Tuple<DetailedData<object>, DetailedData<object>?>> TransactAsync(
+            Data<object> dataToSend,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Inputs.Add(dataToSend);
+            return await transact(dataToSend);
         }
     }
 
