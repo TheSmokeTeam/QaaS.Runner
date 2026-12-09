@@ -9,7 +9,7 @@ namespace QaaS.Runner.Sessions.Actions.Transactions.Builders;
 public partial class TransactionBuilder : IValidatableObject
 {
     /// <summary>
-    /// Validates that a transaction either selects input data or explicitly requests a source-free HTTP GET.
+    /// Validates data-source selection, source-free HTTP GET, and Temporal timeout and serialization settings.
     /// </summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

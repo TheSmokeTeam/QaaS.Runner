@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Moq;
 using NUnit.Framework;
+using QaaS.Framework.Configurations;
 using QaaS.Framework.Configurations.CustomValidationAttributes;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
@@ -918,6 +919,50 @@ public class TransactionBuilderTests
             DataSourceList = [],
             Generator = generator.Object,
         };
+    }
+
+    [Test]
+    public void UpdateConfiguration_CanSwitchFromTemporalToHttpWithTypedOutput()
+    {
+        var builder = CreateHttpBuilder()
+            .Configure(new TemporalTransactorConfig())
+            .UpdateConfiguration(
+                new HttpTransactorConfig
+                {
+                    Method = HttpMethods.Get,
+                    BaseAddress = "http://localhost",
+                }
+            )
+            .WithEmptyRequest()
+            .WithDeserializer(
+                new DeserializeConfig { Deserializer = SerializationType.Json }.UpdateConfiguration(
+                    new
+                    {
+                        SpecificType = new
+                        {
+                            AssemblyName = typeof(string).Assembly.GetName().Name,
+                            TypeFullName = typeof(string).FullName,
+                        },
+                    }
+                )
+            );
+        using var action = builder.Build(_context, _actionFailures, _sessionName);
+        Assert.That(builder.Temporal, Is.Null);
+        Assert.That(builder.Http, Is.Not.Null);
+        Assert.That(_actionFailures, Is.Empty);
+        Assert.That(action, Is.Not.Null);
+    }
+
+    [Test]
+    public void RemovingUnconfiguredSelectorsAndUpdatingMissingPoliciesHonorsCollectionContracts()
+    {
+        var builder = new TransactionBuilder { Policies = null! };
+        Assert.That(builder.RemoveDataSource("missing").DataSourceNames, Is.Null);
+        Assert.That(builder.RemoveDataSourcePattern("missing").DataSourcePatterns, Is.Null);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            builder.UpdatePolicyAt(0, new PolicyBuilder())
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() => builder.RemovePolicyAt(0));
     }
 
     private static List<ValidationResult> Validate(TransactionBuilder builder)

@@ -533,7 +533,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     }
 
     /// <summary>
-    /// Sets the configuration currently stored on the Runner transaction builder instance.
+    /// Selects the transaction protocol and replaces any previous protocol configuration.
     /// </summary>
     /// <remarks>
     /// Stores settings on this builder for validation and action construction.
