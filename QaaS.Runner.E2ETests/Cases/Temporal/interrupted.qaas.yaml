@@ -1,0 +1,26 @@
+MetaData:
+  Team: Smoke
+  System: Temporal
+
+DataSources:
+  - Name: pending-input
+    Generator: TemporalInputs
+
+Sessions:
+  - Name: InterruptedRun
+    SaveData: true
+    Transactions:
+      - Name: pending
+        DataSourceNames: [pending-input]
+        TimeoutMs: 30000
+        Temporal:
+          TargetHost: 127.0.0.1:18628
+          Namespace: default
+          TaskQueue: qaas-native
+          ActivityName: Interrupted
+          ScheduleToCloseTimeoutMs: 30000
+
+Assertions:
+  - Name: SuccessfulCompletion
+    Assertion: TemporalEchoAssertion
+    SessionNames: [InterruptedRun]

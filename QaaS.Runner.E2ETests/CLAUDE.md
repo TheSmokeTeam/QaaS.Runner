@@ -15,3 +15,14 @@ End-to-end integration tests that run full QaaS workflows against real infrastru
 ```bash
 dotnet test QaaS.Runner.E2ETests/QaaS.Runner.E2ETests.csproj
 ```
+
+Run the native Temporal acceptance suite from the solution root with Python, the
+Temporal CLI (tested with 1.10.1), and Moto's `moto_server` executable on PATH:
+
+```sh
+python QaaS.Runner.E2ETests/Cases/Temporal/run_acceptance.py
+```
+
+It starts disposable loopback services on ports 18628–18630, runs the real
+Runner YAML fixture with a .NET worker, and checks Moto's access log. The
+local-only credentials in the fixture are for those disposable services.
