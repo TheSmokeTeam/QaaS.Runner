@@ -75,13 +75,14 @@ jobs:
           release_commit=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
           test "$release_commit" = "$(git rev-parse HEAD)"
           test "$release_commit" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
-          if [[ "$tag" =~ ^${version}$ ]]; then
-            git merge-base --is-ancestor "$release_commit" origin/master
-          elif [[ "$tag" =~ ^${version}-beta\.[1-9][0-9]*$ ]]; then
-            # Tag creation is restricted to release maintainers by the repository ruleset.
+          if [[ "$tag" =~ ^${version}$ ]] && git merge-base --is-ancestor "$release_commit" origin/master; then
+            echo "Verified stable release on master."
+          elif [[ "$tag" == 4.11.0 || "$tag" =~ ^${version}-beta\.[1-9][0-9]*$ ]]; then
+            # PR #80 also ships the protected 4.11.0 stable tag from this exact branch tip.
+            test "$GITHUB_REF_PROTECTED" = true
             test "$release_commit" = "$(git rev-parse --verify refs/remotes/origin/feat/native-temporal-activities)"
           else
-            echo "Expected X.Y.Z or X.Y.Z-beta.N (N starts at 1)." >&2
+            echo "Release tag or source commit is ineligible." >&2
             exit 1
           fi
           echo "is_release_tag=true" >> "$GITHUB_OUTPUT"
@@ -390,13 +391,12 @@ jobs:
           name: nuget-packages
           path: ${{ runner.temp }}/nuget-packages
 
-      - name: Verify beta package versions before authentication
-        if: contains(github.ref_name, '-beta.')
+      - name: Verify package versions before authentication
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $packages = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'nuget-packages') -Filter '*.nupkg' -File)
-          if ($packages.Count -eq 0) { throw 'No tested beta packages found.' }
+          if ($packages.Count -eq 0) { throw 'No tested packages found.' }
           foreach ($package in $packages) {
             $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
             try {
@@ -406,7 +406,7 @@ jobs:
               $manifest.XmlResolver = $null
               $manifest.Load($spec[0].Open())
               if ($manifest.package.metadata.version -cne $env:GITHUB_REF_NAME) {
-                throw "Package version differs from beta tag: $($package.Name)"
+                throw "Package version differs from release tag: $($package.Name)"
               }
             } finally { $zip.Dispose() }
           }
