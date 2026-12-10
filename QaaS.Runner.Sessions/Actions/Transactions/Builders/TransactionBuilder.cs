@@ -8,6 +8,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Grpc;
 using QaaS.Framework.Protocols.ConfigurationObjects.Http;
+using QaaS.Framework.Protocols.ConfigurationObjects.Temporal;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Session;
@@ -122,6 +123,12 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
 
     [Description("Invokes a Grpc Method")]
     internal GrpcTransactorConfig? Grpc { get; set; }
+
+    /// <summary>Configures the standalone activity invoked for each selected input.</summary>
+    [Description(
+        "Starts one named standalone Temporal activity per input and waits for its decoded result"
+    )]
+    internal TemporalTransactorConfig? Temporal { get; set; }
 
     /// <summary>
     /// Sets the name used for the current Runner transaction builder instance.
@@ -497,7 +504,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var currentConfig = (ITransactorConfig?)Http ?? Grpc;
+        var currentConfig = GetConfiguredProtocols().FirstOrDefault();
         if (configuration is ITransactorConfig typedConfiguration)
         {
             return Configure(
@@ -517,15 +524,23 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
         return Configure(currentConfig.UpdateConfiguration(configuration));
     }
 
+    /// <summary>Returns the configured protocols in transaction selection order.</summary>
+    private ITransactorConfig[] GetConfiguredProtocols()
+    {
+        ITransactorConfig?[] protocols = [Http, Grpc, Temporal];
+        return protocols.OfType<ITransactorConfig>().ToArray();
+    }
+
     private TransactionBuilder Reset()
     {
         Http = null;
         Grpc = null;
+        Temporal = null;
         return this;
     }
 
     /// <summary>
-    /// Sets the configuration currently stored on the Runner transaction builder instance.
+    /// Selects the transaction protocol and replaces any previous protocol configuration.
     /// </summary>
     /// <remarks>
     /// Stores settings on this builder for validation and action construction.
@@ -541,6 +556,9 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 break;
             case GrpcTransactorConfig grpcTransactorConfig:
                 Grpc = grpcTransactorConfig;
+                break;
+            case TemporalTransactorConfig temporal:
+                Temporal = temporal;
                 break;
         }
 
@@ -558,24 +576,31 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     )
     {
         ITransactorConfig? type = null;
+        IDisposable? ownedResource = null;
         try
         {
-            var allTypes = new List<ITransactorConfig?> { Http, Grpc };
+            var protocols = GetConfiguredProtocols();
             type =
-                allTypes.FirstOrDefault(configuredType => configuredType != null)
+                protocols.FirstOrDefault()
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in transaction {Name}"
                 );
-            if (allTypes.Count(config => config != null) > 1)
+            if (protocols.Length > 1)
             {
-                var conflictingConfigs = allTypes
-                    .Where(config => config != null)
-                    .Select(config => config!.GetType().Name)
-                    .ToArray();
+                var conflictingConfigs = protocols.Select(config => config.GetType().Name);
                 throw new InvalidOperationException(
                     $"Multiple configurations provided for Transaction '{Name}': {string.Join(", ", conflictingConfigs)}. "
                         + "Only one type is allowed at a time."
                 );
+            }
+
+            if (type is TemporalTransactorConfig)
+            {
+                var errors = Validate(new ValidationContext(this)).ToArray();
+                if (errors.Length > 0)
+                    throw new ValidationException(
+                        string.Join(" ", errors.Select(error => error.ErrorMessage))
+                    );
             }
 
             var timeout = TimeSpan.FromMilliseconds(TimeoutMs!.Value);
@@ -587,9 +612,16 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 context.Logger,
                 timeout
             );
+            var policies = PolicyBuilder.BuildPolicies(Policies);
+            var suppliedTransactor = context
+                .GetSessionActionOverrides()
+                ?.Transaction?.Invoke(overrideRequest);
             var transactor =
-                context.GetSessionActionOverrides()?.Transaction?.Invoke(overrideRequest)
+                suppliedTransactor
                 ?? TransactorFactory.CreateTransactor(type, context.Logger, timeout);
+
+            if (suppliedTransactor == null)
+                ownedResource = transactor as IDisposable;
 
             return new Transaction(
                 Name!,
@@ -597,7 +629,7 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 Stage,
                 InputDataFilter,
                 OutputDataFilter,
-                PolicyBuilder.BuildPolicies(Policies),
+                policies,
                 Loop,
                 Parallel?.Parallelism,
                 Iterations,
@@ -608,11 +640,13 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 DataSourcePatterns,
                 DataSourceNames,
                 context.Logger,
-                SendEmptyRequest
+                SendEmptyRequest,
+                ownedResource
             );
         }
         catch (Exception e)
         {
+            ownedResource?.Dispose();
             actionFailures.AppendActionFailure(
                 e,
                 sessionName,
