@@ -18,6 +18,11 @@ Sessions:
           TaskQueue: qaas-native
           ActivityName: Echo
           ScheduleToCloseTimeoutMs: 30000
+          Tls: true
+          TlsCertificates:
+            ServerRootCaPath: /run/temporal/ca.pem
+            ClientCertificatePath: /run/temporal/client.pem
+            ClientPrivateKeyPath: /run/temporal/client.key
           S3:
             ServiceURL: http://localhost:9000
             StorageBucket: temporal-test

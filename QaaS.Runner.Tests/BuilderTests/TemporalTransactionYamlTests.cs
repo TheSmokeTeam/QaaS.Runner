@@ -44,6 +44,11 @@ public class TemporalTransactionYamlTests
         Assert.That(selectedProtocol?.ScheduleToCloseTimeoutMs, Is.EqualTo(30000));
         Assert.That(selectedProtocol?.TargetHost, Is.EqualTo("localhost:7233"));
         Assert.That(selectedProtocol?.Namespace, Is.EqualTo("default"));
+        Assert.That(selectedProtocol?.Tls, Is.True);
+        var certificates = selectedProtocol?.TlsCertificates;
+        Assert.That(certificates?.ServerRootCaPath, Is.EqualTo("/run/temporal/ca.pem"));
+        Assert.That(certificates?.ClientCertificatePath, Is.EqualTo("/run/temporal/client.pem"));
+        Assert.That(certificates?.ClientPrivateKeyPath, Is.EqualTo("/run/temporal/client.key"));
         Assert.That(selectedProtocol?.S3?.Region, Is.EqualTo("custom-signing-scope"));
         Assert.That(selectedProtocol?.S3?.StorageBucket, Is.EqualTo("temporal-test"));
     }
