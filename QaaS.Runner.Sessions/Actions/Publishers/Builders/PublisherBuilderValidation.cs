@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Runner.Sessions.Actions;
 
 namespace QaaS.Runner.Sessions.Actions.Publishers.Builders;
@@ -26,6 +27,17 @@ public partial class PublisherBuilder : IValidatableObject
         var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(
             configuredProtocol
         );
+        if (configuredProtocol is PacketSenderConfig && Parallel?.Parallelism is > 1)
+        {
+            return
+            [
+                new ValidationResult(
+                    "Packet publishing requires sequential chunk sends; omit Parallel or set Parallelism to 1.",
+                    [nameof(Parallel)]
+                ),
+            ];
+        }
+
         if (Chunk == null && chunkMode == ProtocolChunkMode.ChunkOnly)
         {
             return
