@@ -126,13 +126,59 @@ public sealed class ChunkPublisher : BasePublisher
                     try
                     {
                         ParallelismSemaphore?.Wait();
-                        sentData = _chunkSender!
-                            .SendChunk(chunk.Select(item => item.Serialized))
-                            .ToArray();
+                        if (_chunkSender is IControlledChunkSender controlledSender)
+                        {
+                            var controlledResult = controlledSender.SendChunkWithControl(
+                                chunk.Select(item => item.Serialized));
+                            sentData = controlledResult.SentData;
+                            if (sentData.Count > chunk.Length)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Chunk publisher {Name} received {sentData.Count} responses for {chunk.Length} items."
+                                );
+                            }
+
+                            foreach (
+                                var pair in chunk
+                                    .Take(sentData.Count)
+                                    .Zip(
+                                        sentData,
+                                        (originalAndSerialized, sentItem) =>
+                                            new { originalAndSerialized.Original, SentItem = sentItem }
+                                    )
+                            )
+                            {
+                                LogData(actData, pair.Original.CloneDetailed(pair.SentItem.Timestamp));
+                            }
+
+                            if (controlledResult.ShouldStop)
+                                throw new StopActionException(
+                                    "Chunk sender reached its configured stop condition");
+                        }
+                        else
+                        {
+                            sentData = _chunkSender!
+                                .SendChunk(chunk.Select(item => item.Serialized))
+                                .ToArray();
+                        }
                     }
                     finally
                     {
                         ParallelismSemaphore?.Release();
+                    }
+
+                    if (_chunkSender is IControlledChunkSender)
+                    {
+                        if (Policies != null)
+                        {
+                            lock (Policies)
+                            {
+                                if (!Policies.RunChain())
+                                    throw new StopActionException("Policy ruled to be stopped");
+                            }
+                        }
+
+                        return;
                     }
 
                     if (sentData.Count != chunk.Length)
