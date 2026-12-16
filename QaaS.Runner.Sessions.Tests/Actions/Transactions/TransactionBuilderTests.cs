@@ -716,8 +716,9 @@ public class TransactionBuilderTests
         disposable.Verify(t => t.Dispose(), Times.Never);
     }
 
-    [Test]
-    public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations(bool streamInputs)
     {
         var config = CreateTemporalConfig();
         var client = new Mock<ITemporalClient>(MockBehavior.Strict);
@@ -739,6 +740,7 @@ public class TransactionBuilderTests
             .Configure(config)
             .AddDataSource("requests")
             .WithParallelism(2)
+            .WithStreamingInputs(streamInputs)
             .WithIterations(2)
             .Build(_context, _actionFailures, _sessionName)!;
         Assert.That(_actionFailures, Is.Empty);
@@ -859,6 +861,17 @@ public class TransactionBuilderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.RemoveDataSourcePatternAt(-1));
     }
 
+    // Temporal execution metadata belongs to the captured snapshot. Logging it
+    // must not invoke a generator's custom record copy constructor.
+    private sealed record GeneratedRequest : Data<object>
+    {
+        public GeneratedRequest(string body) => Body = body;
+
+        private GeneratedRequest(GeneratedRequest original)
+            : base(original) =>
+            throw new InvalidOperationException("Unexpected copy of the generator's request.");
+    }
+
     private static DataSource Requests(params string[] bodies)
     {
         var generator = new Mock<IGenerator>();
@@ -869,7 +882,7 @@ public class TransactionBuilderTests
                     It.IsAny<IImmutableList<DataSource>>()
                 )
             )
-            .Returns(bodies.Select(body => new Data<object> { Body = body }));
+            .Returns(bodies.Select(body => (Data<object>)new GeneratedRequest(body)));
         return new DataSource
         {
             Name = "requests",

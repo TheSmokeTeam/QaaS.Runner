@@ -1,7 +1,6 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
 using QaaS.Framework.Policies;
-using QaaS.Framework.SDK.ConfigurationObjectFilters;
 using QaaS.Framework.SDK.ConfigurationObjects;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.DataSourceObjects;
@@ -12,6 +11,7 @@ using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Framework.Serialization.Serializers;
+using QaaS.Runner.Infrastructure;
 using QaaS.Runner.Sessions.Extensions;
 
 namespace QaaS.Runner.Sessions.Actions.Publishers;
@@ -56,20 +56,27 @@ public abstract class BasePublisher : StagedAction
     /// <param name="dataSources"> previously ran datasources that some generators depend on </param>
     public void InitializeIterableSerializableSaveIterator(List<SessionData?> ranSessions, List<DataSource> dataSources)
     {
-        GeneratedData = EnumerableExtensions.GetFilteredConfigurationObjectList(dataSources.ToImmutableList(),
-                _dataSourcePatterns,
-                RegexFilters.DataSource,
-                "DataSource List")
-            .Union(EnumerableExtensions.GetFilteredConfigurationObjectList(dataSources.ToImmutableList(),
-                _dataSourceNames,
-                NameFilters.DataSource,
-                "DataSource List")).SelectMany(ds =>
-                ds.Retrieve(ranSessions.Where(sessionData => sessionData != null).ToImmutableList()!));
-        IterableSerializableSaveIterator = new IterableSerializableDataIterator(GeneratedData, _serializer);
-        Logger.LogDebug(
-            "Prepared publisher {ActionName}. DataSourceNames={DataSourceNames}, DataSourcePatterns={DataSourcePatterns}, Parallelism={Parallelism}",
-            Name, _dataSourceNames == null ? "<none>" : string.Join(", ", _dataSourceNames),
-            _dataSourcePatterns == null ? "<none>" : string.Join(", ", _dataSourcePatterns), Parallelism);
+        GeneratedData = Selection
+            .Sources(dataSources, _dataSourcePatterns, _dataSourceNames)
+            .SelectMany(ds =>
+                ds.Retrieve(
+                    ranSessions is { Count: 0 }
+                        ? ImmutableList<SessionData>.Empty
+                        : ranSessions.Where(sessionData => sessionData != null).ToImmutableList()!
+                )
+            );
+        IterableSerializableSaveIterator = new IterableSerializableDataIterator(
+            GeneratedData,
+            _serializer
+        );
+        if (Logger.IsEnabled(LogLevel.Debug))
+            Logger.LogDebug(
+                "Prepared publisher {ActionName}. DataSourceNames={DataSourceNames}, DataSourcePatterns={DataSourcePatterns}, Parallelism={Parallelism}",
+                Name,
+                _dataSourceNames == null ? "<none>" : string.Join(", ", _dataSourceNames),
+                _dataSourcePatterns == null ? "<none>" : string.Join(", ", _dataSourcePatterns),
+                Parallelism
+            );
     }
 
     /// <summary>
@@ -112,33 +119,87 @@ public abstract class BasePublisher : StagedAction
         int iteration = 0;
         while (shouldAct)
         {
-            Logger.LogDebug("Starting publisher {ActionName} iteration {Iteration}. Mode={Mode}",
-                Name, iteration + 1, _loop ? "Loop" : "FixedIterations");
+            if (Logger.IsEnabled(LogLevel.Debug))
+                Logger.LogDebug(
+                    "Starting publisher {ActionName} iteration {Iteration}. Mode={Mode}",
+                    Name,
+                    iteration + 1,
+                    _loop ? "Loop" : "FixedIterations"
+                );
             shouldAct = Publish(data) && (_loop || _iterations > ++iteration);
-            Logger.LogDebug("Finished publisher {ActionName} iteration {Iteration}. Sleeping {SleepTimeMs} ms",
-                Name, iteration, _sleepTimeMs);
+            if (Logger.IsEnabled(LogLevel.Debug))
+                Logger.LogDebug(
+                    "Finished publisher {ActionName} iteration {Iteration}. Sleeping {SleepTimeMs} ms",
+                    Name,
+                    iteration,
+                    _sleepTimeMs
+                );
             Thread.Sleep((int)_sleepTimeMs);
         }
 
-        RunningCommunicationData.Data.CompleteAdding();
-        Logger.LogDebug("Finished publisher {ActionName}. LoggedInputCount={InputCount}",
-            Name, data.Input?.Count ?? 0);
+        RunningHistory.Complete(RunningCommunicationData);
+        ReportCapture();
+        if (Logger.IsEnabled(LogLevel.Debug))
+            Logger.LogDebug(
+                "Finished publisher {ActionName}. LoggedInputCount={InputCount}",
+                Name,
+                data.Input?.Count ?? 0
+            );
         return data;
     }
 
     /// <inheritdoc />
-    protected internal override void LogData(InternalCommunicationData<object> actData,
-        DetailedData<object> itemBeforeSerialization, InputOutputState? saveData = null)
-    {
-        var savedData = itemBeforeSerialization.FilterData(DataFilter);
+    protected internal override void LogData(
+        InternalCommunicationData<object> actData,
+        DetailedData<object> itemBeforeSerialization,
+        InputOutputState? saveData = null
+    ) => AppendInput(actData, itemBeforeSerialization.FilterData(DataFilter), synchronize: true);
 
-        lock (actData.Input!)
+    // Log the original, never the serialized body or replacement metadata.
+    // A full receipt from a factory sender may already be exactly that snapshot.
+    private protected void LogPublished(
+        InternalCommunicationData<object> actData,
+        Data<object> original,
+        DetailedData<object>? receipt,
+        DateTime? timestamp
+    )
+    {
+        if (!CaptureNext())
+            return;
+
+        if (
+            OwnsTransportRows
+            && timestamp.HasValue
+            && receipt?.GetType() == typeof(DetailedData<object>)
+            && DataFilter is { Body: true, Timestamp: true, MetaData: true }
+            && ReferenceEquals(original.Body, receipt.Body)
+            && ReferenceEquals(original.MetaData, receipt.MetaData)
+        )
         {
-            actData.Input!.Add(savedData);
+            AppendInput(actData, receipt, synchronize: Parallelism > 1);
+            return;
         }
 
-        RunningCommunicationData.Data.Add(savedData);
-        RunningCommunicationData.Queue.Enqueue(savedData);
+        AppendInput(
+            actData,
+            new DetailedData<object>
+            {
+                Body = DataFilter.Body ? original.Body : null,
+                MetaData = DataFilter.MetaData ? original.MetaData : null,
+                Timestamp = DataFilter.Timestamp ? timestamp ?? DateTime.UtcNow : null,
+            },
+            synchronize: Parallelism > 1
+        );
+    }
+
+    private void AppendInput(
+        InternalCommunicationData<object> actData,
+        DetailedData<object> savedData,
+        bool synchronize
+    )
+    {
+        Append(actData.Input!, savedData, synchronize);
+        RunningHistory.Record(RunningCommunicationData, savedData);
     }
 
     internal override void ExportRunningCommunicationData(InternalContext context, string sessionName)

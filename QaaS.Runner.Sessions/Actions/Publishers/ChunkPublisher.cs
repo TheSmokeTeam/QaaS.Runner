@@ -113,7 +113,9 @@ public sealed class ChunkPublisher : BasePublisher
     /// <inheritdoc />
     protected override bool Publish(InternalCommunicationData<object> actData)
     {
-        var dataToPublish = IterableSerializableSaveIterator.IterateWithOriginal();
+        var dataToPublish = IterableSerializableSaveIterator.IterateWithOriginal(
+            saveHistory: false
+        );
         var chunks = ByteBoundedChunks.Create(dataToPublish, _chunkSize, _maxChunkBytes);
 
         try
@@ -122,45 +124,27 @@ public sealed class ChunkPublisher : BasePublisher
                 chunks,
                 chunk =>
                 {
-                    IReadOnlyList<DetailedData<object>> sentData;
-                    try
-                    {
-                        ParallelismSemaphore?.Wait();
-                        sentData = _chunkSender!
-                            .SendChunk(chunk.Select(item => item.Serialized))
-                            .ToArray();
-                    }
-                    finally
-                    {
-                        ParallelismSemaphore?.Release();
-                    }
+                    var receipts = _chunkSender!.SendChunk(chunk.Select(item => item.Serialized));
+                    var sentData =
+                        OwnsTransportRows && receipts is DetailedData<object>[] rows
+                            ? rows
+                            : receipts.ToArray();
 
-                    if (sentData.Count != chunk.Length)
+                    if (sentData.Length != chunk.Length)
                     {
                         throw new InvalidOperationException(
-                            $"Chunk publisher {Name} sent {chunk.Length} items but received {sentData.Count} responses."
+                            $"Chunk publisher {Name} sent {chunk.Length} items but received {sentData.Length} responses."
                         );
                     }
 
-                    foreach (
-                        var pair in chunk.Zip(
-                            sentData,
-                            (originalAndSerialized, sentItem) =>
-                                new { originalAndSerialized.Original, SentItem = sentItem }
-                        )
-                    )
-                    {
-                        LogData(actData, pair.Original.CloneDetailed(pair.SentItem.Timestamp));
-                    }
-
-                    if (Policies != null)
-                    {
-                        lock (Policies)
-                        {
-                            if (!Policies.RunChain())
-                                throw new StopActionException("Policy ruled to be stopped");
-                        }
-                    }
+                    for (var index = 0; index < chunk.Length; index++)
+                        LogPublished(
+                            actData,
+                            chunk[index].Original,
+                            sentData[index],
+                            sentData[index].Timestamp
+                        );
+                    ApplyPolicies();
                 },
                 Parallelism != null,
                 Parallelism ?? 1

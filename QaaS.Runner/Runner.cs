@@ -3,9 +3,10 @@ using Autofac;
 using Microsoft.Extensions.Logging;
 using QaaS.Framework.Configurations.CustomExceptions;
 using QaaS.Framework.Executions;
-using QaaS.Runner.Output;
-using QaaS.Runner.Options;
 using QaaS.Runner.Assertions.Reporters.ReportPortal;
+using QaaS.Runner.Options;
+using QaaS.Runner.Output;
+using QaaS.Runner.Sessions.Extensions;
 using QaaS.Runner.WrappedExternals;
 using ILogger = Microsoft.Extensions.Logging.ILogger;
 
@@ -211,9 +212,24 @@ public class Runner : IRunner, IDisposable
         // not services resolved from the Autofac scope.
         ExecutionBuilders.ForEach(builder => builder.WithLogger(Logger));
 
-        var executions = ExecutionBuilders.Select(builder => builder.Build()).ToList();
-        Logger.LogInformation("Built {ExecutionCount} executions successfully", executions.Count);
-        return executions;
+        var executions = new List<Execution>(ExecutionBuilders.Count);
+        try
+        {
+            foreach (var builder in ExecutionBuilders)
+                executions.Add(builder.Build());
+
+            Logger.LogInformation(
+                "Built {ExecutionCount} executions successfully",
+                executions.Count
+            );
+            return executions;
+        }
+        catch
+        {
+            // The normal cleanup pipeline only sees the list once BuildExecutions returns.
+            executions.DisposeOfEnumerable("partially built executions", Logger);
+            throw;
+        }
     }
 
     /// <summary>

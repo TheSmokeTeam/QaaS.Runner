@@ -9,6 +9,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
+using QaaS.Framework.Protocols.Protocols;
 
 namespace QaaS.Runner.Sessions.Actions;
 
@@ -74,6 +75,14 @@ internal static class ProtocolChunkSupport
     /// </summary>
     public static ProtocolChunkMode ResolveSenderMode(ISenderConfig configuration)
     {
+        // Earlier Framework releases expose only ISender on RabbitMqProtocol.
+        // Keep configuration validation in step with the installed sender factory.
+        if (
+            configuration is RabbitMqSenderConfig { PublisherConfirms: true }
+            && typeof(IChunkSender).IsAssignableFrom(typeof(RabbitMqProtocol))
+        )
+            return ProtocolChunkMode.SingleOrChunk;
+
         return ResolveSupport(configuration, SenderModes, "sender").Mode;
     }
 

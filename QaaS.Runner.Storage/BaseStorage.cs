@@ -12,7 +12,19 @@ namespace QaaS.Runner.Storage;
 
 public abstract class BaseStorage : IStorage
 {
+    private static readonly JsonSerializerOptions CompactOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static readonly JsonSerializerOptions IndentedOptions = new(CompactOptions)
+    {
+        WriteIndented = true,
+    };
     private readonly Formatting jsonStorageFormat;
+
+    private protected JsonSerializerOptions Options =>
+        jsonStorageFormat == Formatting.Indented ? IndentedOptions : CompactOptions;
 
     protected BaseStorage(Formatting jsonStorageFormat)
     {
@@ -37,17 +49,30 @@ public abstract class BaseStorage : IStorage
         if (invalidNames.Count != 0)
             throw new InvalidOperationException("Session data names must be set before storing.");
 
-        var serializedSessionDataList = sessionsToStore.Select(sessionData => new KeyValuePair<string, byte[]>(
-                BuildStorageFileName(sessionData.Name!),
-                SessionDataSerialization.SerializeSessionData(sessionData, new JsonSerializerOptions
-                {
-                    WriteIndented = jsonStorageFormat == Formatting.Indented,
-                    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-                })))
+        StoreSessions(sessionsToStore, caseName);
+    }
+
+    private protected virtual void StoreSessions(
+        IReadOnlyList<SessionData> sessions,
+        string? caseName
+    )
+    {
+        var serialized = sessions
+            .Select(session => new KeyValuePair<string, byte[]>(
+                BuildStorageFileName(session.Name!),
+                SessionDataSerialization.SerializeSessionData(session, Options)
+            ))
             .ToList();
 
-        var duplicateFileNames = serializedSessionDataList
-            .GroupBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+        ValidateFileNames(serialized.Select(pair => pair.Key));
+        LogSerialized(serialized.Count);
+        StoreSerialized(serialized, caseName);
+    }
+
+    private protected static void ValidateFileNames(IEnumerable<string> fileNames)
+    {
+        var duplicateFileNames = fileNames
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1)
             .Select(group => group.Key)
             .ToList();
@@ -60,20 +85,25 @@ public abstract class BaseStorage : IStorage
                 "Multiple session data entries resolve to the same storage file name: " +
                 string.Join(", ", duplicateFileNames));
         }
-
-        logger?.LogDebug("Serialized {SessionCount} session item(s) for storage using format {Formatting}",
-            serializedSessionDataList.Count, jsonStorageFormat);
-        StoreSerialized(serializedSessionDataList, caseName);
     }
+
+    private protected void LogSerialized(int count) =>
+        _context?.Logger.LogDebug(
+            "Serialized {SessionCount} session item(s) for storage using format {Formatting}",
+            count,
+            jsonStorageFormat
+        );
+
+    private protected virtual IEnumerable<SessionData> RetrieveSessions(string? caseName) =>
+        RetrieveSerialized(caseName)
+            .Select(bytes =>
+                SessionDataSerialization.DeserializeSessionData(bytes, CompactOptions)
+            );
 
     public ImmutableList<SessionData> Retrieve(string? caseName)
     {
         var logger = _context?.Logger;
-        var retrievedSessions = RetrieveSerialized(caseName)
-            .Select(serializedSessionData =>
-                SessionDataSerialization.DeserializeSessionData(serializedSessionData,
-                    new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }))
-            .ToImmutableList();
+        var retrievedSessions = RetrieveSessions(caseName).ToImmutableList();
         logger?.LogDebug("Deserialized {SessionCount} session item(s) retrieved from storage for case {CaseName}",
             retrievedSessions.Count, caseName);
         return retrievedSessions;

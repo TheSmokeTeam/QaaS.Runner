@@ -94,8 +94,16 @@ public class Stage
             _stage, _sessionName, Actions.Count);
         _context.AppendSessionLog(_sessionName,
             $"Starting action stage {_stage} for session {_sessionName} with {Actions.Count} action(s)");
-        _context.Logger.LogDebug("Session {SessionName} stage {StageNumber} actions: {ActionNames}",
-            _sessionName, _stage, string.Join(", ", Actions.Select(action => $"{action.GetType().Name}:{action.Name}")));
+        if (_context.Logger.IsEnabled(LogLevel.Debug))
+            _context.Logger.LogDebug(
+                "Session {SessionName} stage {StageNumber} actions: {ActionNames}",
+                _sessionName,
+                _stage,
+                string.Join(
+                    ", ",
+                    Actions.Select(action => $"{action.GetType().Name}:{action.Name}")
+                )
+            );
 
         var stageTasks =
             Actions.Select(action =>

@@ -355,6 +355,46 @@ public class SessionTests
     }
 
     [Test]
+    public async Task RunAsync_WhenExecutionScopeClosesDuringAnAction_DisposesOnlyAfterCompletion()
+    {
+        const string name = "active";
+        var context = CreationalFunctions.CreateContext(name, []);
+        var stage = new Stage(context, [], name, 0, 0, 0);
+        var session = new Sessions.Session.Session(
+            name,
+            0,
+            true,
+            0,
+            0,
+            new Dictionary<int, Stage> { [0] = stage },
+            [],
+            context,
+            []
+        );
+        var disposed = 0;
+        int? duringAction = null;
+        stage.AddCommunication(new DisposableAction("client", 0, Globals.Logger, () => disposed++));
+        stage.AddCommunication(
+            new RecordingAction(
+                "sibling",
+                0,
+                Globals.Logger,
+                () =>
+                {
+                    session.ActionLifetime.Dispose();
+                    duringAction = disposed;
+                }
+            )
+        );
+
+        await session.RunAsync(context.ExecutionData);
+        session.ActionLifetime.Dispose();
+
+        Assert.That(duringAction, Is.Zero);
+        Assert.That(disposed, Is.EqualTo(1));
+    }
+
+    [Test]
     public void Run_WhenSessionCompletes_DisposesStageActions()
     {
         const string sessionName = "disposable-session";

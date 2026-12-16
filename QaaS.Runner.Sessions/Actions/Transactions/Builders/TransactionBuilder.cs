@@ -36,6 +36,16 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     )]
     public string? Name { get; internal set; }
 
+    /// <summary>
+    /// Limits the request and response pairs retained for live readers, session history, storage and assertions.
+    /// </summary>
+    [Range(0, int.MaxValue)]
+    [Description(
+        "Keep up to this many completed request and response pairs across the entire action. "
+            + "Omit to keep all records. Zero keeps none. I/O, deserialization and policies still run."
+    )]
+    public int? CaptureLimit { get; internal set; }
+
     [RequiredIfAny(nameof(DataSourcePatterns), [null])]
     [Description(
         "The name of the data sources to publish the data of"
@@ -83,6 +93,35 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
         "Optional worker limit for this transaction. Omit for sequential execution. Workers share the transactor, and completion order is not guaranteed."
     )]
     public Parallel? Parallel { get; internal set; }
+
+    /// <summary>
+    /// Streams requests through the configured workers and pairs each response with the current input.
+    /// </summary>
+    /// <remarks>
+    /// By default parallel transactions prepare the entire iteration before sending. When streaming,
+    /// a later generator or serialization failure can occur after earlier requests have been sent.
+    /// </remarks>
+    [Description(
+        "Stream requests without preparing the entire parallel iteration. Earlier requests can be sent "
+            + "before a later input fails."
+    )]
+    [DefaultValue(false)]
+    public bool StreamInputs { get; internal set; }
+
+    /// <summary>
+    /// Await network requests instead of blocking a worker for each outstanding call.
+    /// </summary>
+    /// <remarks>
+    /// Requires a transactor with a public TransactAsync method. The configured
+    /// parallelism still bounds outstanding requests. Input preparation is controlled
+    /// separately by <see cref="StreamInputs"/>.
+    /// </remarks>
+    [Description(
+        "Await HTTP, unary gRPC or Temporal calls. Requires an async-capable transactor. "
+            + "Parallel.Parallelism still limits concurrent requests."
+    )]
+    [DefaultValue(false)]
+    public bool AsyncRequests { get; internal set; }
 
     [
         Range(ulong.MinValue, ulong.MaxValue),
@@ -292,12 +331,47 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
     }
 
     /// <summary>
+    /// Keeps at most <paramref name="limit"/> completed request and response pairs for this action.
+    /// </summary>
+    /// <remarks>
+    /// A null limit keeps all records. A zero limit runs the action without retaining its records.
+    /// Any live readers, subsequent actions, storage and assertions see only the captured records.
+    /// Parallel workers can finish in any order.
+    /// </remarks>
+    /// <qaas-docs group="Configuration as Code" subgroup="Transactions" />
+    public TransactionBuilder WithCaptureLimit(int? limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(limit.GetValueOrDefault());
+        CaptureLimit = limit;
+        return this;
+    }
+
+    /// <summary>
+    /// Configures whether the transaction streams requests. See <see cref="StreamInputs"/>.
+    /// </summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Transactions" />
+    public TransactionBuilder WithStreamingInputs(bool enabled = true)
+    {
+        StreamInputs = enabled;
+        return this;
+    }
+
+    /// <summary>Configure asynchronous transport I/O. See <see cref="AsyncRequests"/>.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Transactions" />
+    public TransactionBuilder WithAsyncRequests(bool enabled = true)
+    {
+        AsyncRequests = enabled;
+        return this;
+    }
+
+    /// <summary>
     /// Sets the maximum concurrent workers for this transaction action.
     /// </summary>
     /// <remarks>
     /// The value must be at least one. Each worker executes one request/response operation on
     /// the shared transactor. Omitting this setting runs sequentially. Parallel input is
-    /// materialized before execution; worker limits do not bound retained session memory.
+    /// materialized before execution unless <see cref="StreamInputs"/> is enabled.
+    /// Use <see cref="CaptureLimit"/> to limit retained records.
     /// </remarks>
     /// <qaas-docs group="Configuration as Code" subgroup="Transactions" />
     public TransactionBuilder WithParallelism(int parallelism)
@@ -642,7 +716,12 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 context.Logger,
                 SendEmptyRequest,
                 ownedResource
-            );
+            )
+            {
+                CaptureLimit = CaptureLimit,
+                StreamInputs = StreamInputs,
+                AsyncRequests = AsyncRequests,
+            };
         }
         catch (Exception e)
         {
