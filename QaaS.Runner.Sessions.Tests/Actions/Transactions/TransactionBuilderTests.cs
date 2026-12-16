@@ -716,10 +716,14 @@ public class TransactionBuilderTests
         disposable.Verify(t => t.Dispose(), Times.Never);
     }
 
-    [Test]
-    public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations(bool configured)
     {
-        var config = CreateTemporalConfig();
+        var config = CreateTemporalConfig() with
+        {
+            ConfigurationDataSource = configured ? "settings" : null,
+        };
         var client = new Mock<ITemporalClient>(MockBehavior.Strict);
         Func<TemporalClientConnectOptions, ITemporalClient> createClient = _ => client.Object;
         using var protocol = (TemporalProtocol)
@@ -737,7 +741,7 @@ public class TransactionBuilderTests
             .Named("echo")
             .WithTimeout(5000)
             .Configure(config)
-            .AddDataSource("requests")
+            .AddDataSourcePattern(configured ? ".*" : "^requests$")
             .WithParallelism(2)
             .WithIterations(2)
             .Build(_context, _actionFailures, _sessionName)!;
@@ -759,7 +763,11 @@ public class TransactionBuilderTests
             .Returns<string, IReadOnlyCollection<object?>, StartActivityOptions>(
                 (_, args, options) =>
                 {
-                    var body = (string)args.Single()!;
+                    var body = (string)args.First()!;
+                    Assert.That(
+                        args,
+                        Is.EqualTo(configured ? new[] { body, "shared" } : new[] { body })
+                    );
                     var handle = new Mock<ActivityHandle>(
                         client.Object,
                         options.Id!,
@@ -788,11 +796,21 @@ public class TransactionBuilderTests
                     return Task.FromResult(handle.Object);
                 }
             );
+        var settings = Requests("shared") with { Name = "settings", Lazy = true };
         action.InitializeIterableSerializableSaveIterator(
             [null, new SessionData()],
-            [Requests("slow", "fast")]
+            [Requests("slow", "fast"), settings]
         );
         var result = action.Act();
+        Mock.Get(settings.Generator)
+            .Verify(
+                g =>
+                    g.Generate(
+                        It.IsAny<IImmutableList<SessionData>>(),
+                        It.IsAny<IImmutableList<DataSource>>()
+                    ),
+                configured ? Times.Once() : Times.Never()
+            );
         var inputs = result.Input!.OrderBy(i => i.MetaData!.IoMatchIndex).ToArray();
         Assert.That(
             inputs.Select(i => i.Body),
@@ -818,6 +836,39 @@ public class TransactionBuilderTests
             Assert.That(input.Timestamp, Is.Not.Null);
             Assert.That(output.Timestamp, Is.GreaterThanOrEqualTo(input.Timestamp!.Value));
         }
+    }
+
+    [TestCase("missing")]
+    [TestCase("ambiguous")]
+    [TestCase("empty")]
+    [TestCase("multiple")]
+    [TestCase("only")]
+    public void TemporalConfiguration_RejectsInvalidSourceBeforeDispatch(string scenario)
+    {
+        var settings = Requests("shared") with { Name = "settings" };
+        var sources = new List<DataSource> { Requests("input") };
+        if (scenario != "missing")
+            sources.Add(
+                scenario switch
+                {
+                    "empty" => Requests() with { Name = "settings" },
+                    "multiple" => Requests("a", "b") with { Name = "settings" },
+                    _ => settings,
+                }
+            );
+        if (scenario == "ambiguous")
+            sources.Add(settings with { });
+        using var action = new TransactionBuilder()
+            .Named("configured")
+            .WithTimeout(5000)
+            .Configure(CreateTemporalConfig() with { ConfigurationDataSource = "settings" })
+            .AddDataSource(scenario == "only" ? "settings" : "requests")
+            .Build(_context, _actionFailures, _sessionName)!;
+        Assert.That(_actionFailures, Is.Empty);
+        Assert.That(
+            () => action.InitializeIterableSerializableSaveIterator([], sources),
+            Throws.InvalidOperationException.With.Message.Contains("settings")
+        );
     }
 
     [Test]

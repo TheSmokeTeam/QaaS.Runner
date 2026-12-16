@@ -6,6 +6,9 @@ DataSources:
   - Name: request-data
     Generator: RegressionPayloadGenerator
 
+  - Name: settings
+    Generator: RegressionPayloadGenerator
+
 Sessions:
   - Name: temporal-round-trip
     Transactions:
@@ -17,6 +20,7 @@ Sessions:
           Namespace: default
           TaskQueue: qaas-native
           ActivityName: Echo
+          ConfigurationDataSource: settings
           ScheduleToCloseTimeoutMs: 30000
           Tls: true
           TlsCertificates:

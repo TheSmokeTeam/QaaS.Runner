@@ -21,6 +21,8 @@ namespace QaaS.Runner.Sessions.Actions.Transactions;
 
 public class Transaction : StagedAction
 {
+    private readonly string? _configurationDataSource;
+    private object? _configurationBody;
     private readonly string[]? _dataSourceNames;
     private readonly string[]? _dataSourcePatterns;
     private readonly SerializationType? _deserializationType;
@@ -102,12 +104,14 @@ public class Transaction : StagedAction
         string[]? dataSourceNames,
         ILogger logger,
         bool sendEmptyRequest,
-        IDisposable? ownedResource = null
+        IDisposable? ownedResource = null,
+        string? configurationDataSource = null
     )
         : base(name, stage, policies, logger)
     {
         _transactor = transactor;
         _ownedResource = ownedResource;
+        _configurationDataSource = configurationDataSource;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -165,26 +169,46 @@ public class Transaction : StagedAction
         }
         else
         {
-            _generatedData = EnumerableExtensions
+            var sessions = ranSessions.OfType<SessionData>().ToImmutableList();
+            var sources = dataSources.ToImmutableList();
+            var primary = EnumerableExtensions
                 .GetFilteredConfigurationObjectList(
-                    dataSources.ToImmutableList(),
+                    sources,
                     _dataSourcePatterns,
                     RegexFilters.DataSource,
                     "DataSource List"
                 )
                 .Union(
                     EnumerableExtensions.GetFilteredConfigurationObjectList(
-                        dataSources.ToImmutableList(),
+                        sources,
                         _dataSourceNames,
                         NameFilters.DataSource,
                         "DataSource List"
                     )
-                )
-                .SelectMany(ds =>
-                    ds.Retrieve(
-                        ranSessions.Where(sessionData => sessionData != null).ToImmutableList()!
-                    )
                 );
+            if (_configurationDataSource is { } name)
+            {
+                var matches = sources
+                    .Where(ds => NameFilters.DataSource(ds, name))
+                    .Take(2)
+                    .ToArray();
+                if (matches.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must match exactly one source."
+                    );
+                primary = primary.Where(ds => !NameFilters.DataSource(ds, name)).ToArray();
+                if (!primary.Any())
+                    throw new InvalidOperationException(
+                        $"Select a primary input source in addition to Temporal.ConfigurationDataSource '{name}'."
+                    );
+                var settings = matches[0].Retrieve(sessions).Take(2).ToArray();
+                if (settings.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must yield exactly one item."
+                    );
+                _configurationBody = settings[0].Body;
+            }
+            _generatedData = primary.SelectMany(ds => ds.Retrieve(sessions));
             _iterableSerializableSaveIterator = new IterableSerializableDataIterator(
                 _generatedData,
                 _serializer
@@ -278,7 +302,16 @@ public class Transaction : StagedAction
                     try
                     {
                         _parallelismSemaphore?.Wait();
-                        transactionData = _transactor.Transact(item.Serialized);
+                        var request = item.Serialized;
+                        if (_configurationDataSource != null)
+                            request = request with
+                            {
+                                Body = new TemporalActivityArguments(
+                                    request.Body,
+                                    _configurationBody
+                                ),
+                            };
+                        transactionData = _transactor.Transact(request);
                     }
                     finally
                     {
