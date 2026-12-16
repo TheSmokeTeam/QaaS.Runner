@@ -10,6 +10,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Extensions;
@@ -394,6 +395,7 @@ public partial class PublisherBuilder
         ElasticIndex = null;
         MongoDbCollection = null;
         Redis = null;
+        Packet = null;
         return this;
     }
 
@@ -441,6 +443,9 @@ public partial class PublisherBuilder
                 break;
             case RedisSenderConfig redisSenderConfig:
                 Redis = redisSenderConfig;
+                break;
+            case PacketSenderConfig packetSenderConfig:
+                Packet = packetSenderConfig;
                 break;
         }
 
@@ -492,6 +497,7 @@ public partial class PublisherBuilder
                 Redis,
                 S3Bucket,
                 MongoDbCollection,
+                Packet,
             };
             if (allTypes.Count(config => config != null) > 1)
             {
@@ -512,6 +518,13 @@ public partial class PublisherBuilder
                 );
             var senderChunkMode = ProtocolChunkSupport.ResolveSenderMode(type);
             var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(type);
+            if (type is PacketSenderConfig && Parallel?.Parallelism is > 1)
+            {
+                throw new InvalidOperationException(
+                    "Packet publishing requires sequential chunk sends; omit Parallel or set Parallelism to 1."
+                );
+            }
+
             if (Chunk == null && senderChunkMode == ProtocolChunkMode.ChunkOnly)
             {
                 throw new InvalidOperationException(
@@ -625,6 +638,8 @@ public partial class PublisherBuilder
             return Redis;
         if (S3Bucket != null)
             return S3Bucket;
-        return MongoDbCollection;
+        if (MongoDbCollection != null)
+            return MongoDbCollection;
+        return Packet;
     }
 }

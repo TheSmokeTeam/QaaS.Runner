@@ -9,6 +9,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.ConfigurationObjects;
@@ -71,6 +72,11 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
 
     [Description("Consumes messages from IbmMq queue")]
     public IbmMqReaderConfig? IbmMqQueue { get; internal set; }
+
+    /// <summary>Packet capture configuration for the remote bench consumer.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
+    [Description("Captures raw packets from a remote bench NIC over SSH")]
+    public PacketReaderConfig? Packet { get; internal set; }
 
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]

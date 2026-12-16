@@ -13,6 +13,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.ConfigurationObjects;
@@ -81,6 +82,10 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     public MongoDbCollectionSenderConfig? MongoDbCollection { get; internal set; }
     [Description("Publishes files to a remote machine using SFTP")]
     public SftpSenderConfig? Sftp { get; internal set; }
+    /// <summary>Packet replay configuration for the remote bench publisher.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
+    [Description("Replays raw packets through a remote bench NIC over SSH")]
+    public PacketSenderConfig? Packet { get; internal set; }
     [Description("The serializer to use to serialize the data to publish")]
     [DefaultValue(null)]
     public SerializeConfig? Serialize { get; internal set; }
