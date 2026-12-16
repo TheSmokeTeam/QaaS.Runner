@@ -45,6 +45,7 @@ public class TemporalTransactionYamlTests
         Assert.That(selectedProtocol?.TargetHost, Is.EqualTo("localhost:7233"));
         Assert.That(selectedProtocol?.Namespace, Is.EqualTo("default"));
         Assert.That(selectedProtocol?.Tls, Is.True);
+        Assert.That(selectedProtocol?.ConfigurationDataSource, Is.EqualTo("settings"));
         var certificates = selectedProtocol?.TlsCertificates;
         Assert.That(certificates?.ServerRootCaPath, Is.EqualTo("/run/temporal/ca.pem"));
         Assert.That(certificates?.ClientCertificatePath, Is.EqualTo("/run/temporal/client.pem"));
