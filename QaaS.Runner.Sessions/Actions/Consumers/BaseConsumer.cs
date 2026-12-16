@@ -1,8 +1,7 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using QaaS.Framework.Policies;
 using QaaS.Framework.SDK.ConfigurationObjects;
 using QaaS.Framework.SDK.ContextObjects;
-using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.SDK.Session.DataObjects;
@@ -62,16 +61,26 @@ public abstract class BaseConsumer : StagedAction
         };
 
         Policies?.SetupChain();
-        Logger.LogDebug(
-            "Starting consumer {ActionName}. InitialTimeoutMs={InitialTimeoutMs}, TimeoutMs={TimeoutMs}, SerializationType={SerializationType}",
-            Name, InitialTimeoutMs?.TotalMilliseconds, TimeoutMs.TotalMilliseconds, SerializationType);
-        
+        if (Logger.IsEnabled(LogLevel.Debug))
+            Logger.LogDebug(
+                "Starting consumer {ActionName}. InitialTimeoutMs={InitialTimeoutMs}, TimeoutMs={TimeoutMs}, SerializationType={SerializationType}",
+                Name,
+                InitialTimeoutMs?.TotalMilliseconds,
+                TimeoutMs.TotalMilliseconds,
+                SerializationType
+            );
+
         if (InitialConsume(data))
             Consume(data);
         TerminateConsumer();
+        ReportCapture();
         
-        Logger.LogDebug("Finished consumer {ActionName}. CollectedOutputCount={OutputCount}",
-            Name, data.Output?.Count ?? 0);
+        if (Logger.IsEnabled(LogLevel.Debug))
+            Logger.LogDebug(
+                "Finished consumer {ActionName}. CollectedOutputCount={OutputCount}",
+                Name,
+                data.Output?.Count ?? 0
+            );
         return data;
     }
 
@@ -79,30 +88,27 @@ public abstract class BaseConsumer : StagedAction
     protected internal override void LogData(InternalCommunicationData<object> actData,
         DetailedData<object> itemBeforeSerialization, InputOutputState? saveData = null)
     {
-        var readData = _deserializer != null
-            ? GetDeserializedData(itemBeforeSerialization).FilterData(DataFilter)
-            : itemBeforeSerialization.FilterData(DataFilter);
-
-        lock (actData.Output!)
-            actData.Output!.Add(readData);
-
-        RunningCommunicationData.Data.Add(readData);
-        RunningCommunicationData.Queue.Enqueue(readData);
-    }
-
-    private DetailedData<object> GetDeserializedData(DetailedData<object> readData)
-    {
-        return new DetailedData<object>
+        if (!CaptureNext())
         {
-            Body = _deserializer!.Deserialize(readData.CastObjectData<byte[]>().Body, _deserializerSpecificType),
-            MetaData = readData.MetaData,
-            Timestamp = readData.Timestamp
-        };
-    }
+            itemBeforeSerialization.DeserializeBody(_deserializer, _deserializerSpecificType);
+            return;
+        }
 
+        var readData = itemBeforeSerialization.DeserializeAndFilter(
+            DataFilter,
+            _deserializer,
+            _deserializerSpecificType,
+            OwnsTransportRows
+        );
+
+        // The built-in readers collect on a single thread. External implementations
+        // can call LogData from several threads, so keep their existing synchronization.
+        Append(actData.Output!, readData, synchronize: this is not (Consumer or ChunkConsumer));
+        RunningHistory.Record(RunningCommunicationData, readData);
+    }
 
     internal override void ExportRunningCommunicationData(InternalContext context, string sessionName)
         => context.GetRunningSession(sessionName).Outputs!.Add(RunningCommunicationData);
     
-    protected void TerminateConsumer() => RunningCommunicationData.Data.CompleteAdding();
+    protected void TerminateConsumer() => RunningHistory.Complete(RunningCommunicationData);
 }

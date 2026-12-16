@@ -5,6 +5,7 @@ using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects.RunningSessionsObjects;
 using QaaS.Runner.Sessions.Actions;
+using QaaS.Runner.Sessions.Actions.Transactions;
 using Action = QaaS.Runner.Sessions.Actions.Action;
 
 namespace QaaS.Runner.Sessions.Extensions;
@@ -216,7 +217,7 @@ public static class SessionExtensions
     {
         var actionType = action.GetType().Name;
         var actionName = action.Name;
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             try
             {
@@ -226,7 +227,10 @@ public static class SessionExtensions
                     actionName,
                     sessionName
                 );
-                return new Tuple<Action, InternalCommunicationData<object>>(action, action.Act());
+                var data = action is Transaction { AsyncRequests: true } transaction
+                    ? await transaction.ActAsync().ConfigureAwait(false)
+                    : action.Act();
+                return new Tuple<Action, InternalCommunicationData<object>>(action, data);
             }
             catch (Exception e)
             {

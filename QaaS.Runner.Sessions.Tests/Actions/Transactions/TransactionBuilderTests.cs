@@ -716,9 +716,12 @@ public class TransactionBuilderTests
         disposable.Verify(t => t.Dispose(), Times.Never);
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void TemporalTransaction_PairsOutOfOrderResultsAcrossIterations(bool configured)
+    [Test]
+    public async Task TemporalTransaction_PairsOutOfOrderResultsAcrossIterations(
+        [Values] bool streamInputs,
+        [Values] bool configured,
+        [Values] bool asyncRequests
+    )
     {
         var config = CreateTemporalConfig() with
         {
@@ -743,6 +746,8 @@ public class TransactionBuilderTests
             .Configure(config)
             .AddDataSourcePattern(configured ? ".*" : "^requests$")
             .WithParallelism(2)
+            .WithStreamingInputs(streamInputs)
+            .WithAsyncRequests(asyncRequests)
             .WithIterations(2)
             .Build(_context, _actionFailures, _sessionName)!;
         Assert.That(_actionFailures, Is.Empty);
@@ -797,11 +802,19 @@ public class TransactionBuilderTests
                 }
             );
         var settings = Requests("shared") with { Name = "settings", Lazy = true };
-        action.InitializeIterableSerializableSaveIterator(
-            [null, new SessionData()],
-            [Requests("slow", "fast"), settings]
-        );
-        var result = action.Act();
+        var requests = Requests("slow", "fast");
+        var initial = new SessionData();
+        var history = new List<SessionData?> { null, initial };
+        action.InitializeIterableSerializableSaveIterator(history, [requests, settings]);
+        history.Clear();
+        // Framework 1.9.1 supports configuration but only exposes synchronous transactions.
+        if (asyncRequests && typeof(TemporalProtocol).GetMethod("TransactAsync") == null)
+        {
+            Assert.ThrowsAsync<NotSupportedException>(() => action.ActAsync());
+            client.VerifyNoOtherCalls();
+            return;
+        }
+        var result = asyncRequests ? await action.ActAsync() : action.Act();
         Mock.Get(settings.Generator)
             .Verify(
                 g =>
@@ -811,6 +824,16 @@ public class TransactionBuilderTests
                     ),
                 configured ? Times.Once() : Times.Never()
             );
+        foreach (var source in configured ? new[] { settings, requests } : new[] { requests })
+            Mock.Get(source.Generator)
+                .Verify(g =>
+                    g.Generate(
+                        It.Is<IImmutableList<SessionData>>(seen =>
+                            seen.Count == 1 && seen[0] == initial
+                        ),
+                        It.IsAny<IImmutableList<DataSource>>()
+                    )
+                );
         var inputs = result.Input!.OrderBy(i => i.MetaData!.IoMatchIndex).ToArray();
         Assert.That(
             inputs.Select(i => i.Body),
@@ -910,6 +933,17 @@ public class TransactionBuilderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.RemoveDataSourcePatternAt(-1));
     }
 
+    // Temporal execution metadata belongs to the captured snapshot. Logging it
+    // must not invoke a generator's custom record copy constructor.
+    private sealed record GeneratedRequest : Data<object>
+    {
+        public GeneratedRequest(string body) => Body = body;
+
+        private GeneratedRequest(GeneratedRequest original)
+            : base(original) =>
+            throw new InvalidOperationException("Unexpected copy of the generator's request.");
+    }
+
     private static DataSource Requests(params string[] bodies)
     {
         var generator = new Mock<IGenerator>();
@@ -920,7 +954,7 @@ public class TransactionBuilderTests
                     It.IsAny<IImmutableList<DataSource>>()
                 )
             )
-            .Returns(bodies.Select(body => new Data<object> { Body = body }));
+            .Returns(bodies.Select(body => (Data<object>)new GeneratedRequest(body)));
         return new DataSource
         {
             Name = "requests",

@@ -38,8 +38,8 @@ using QaaS.Runner.Sessions.Actions.Probes;
 using QaaS.Runner.Sessions.Session;
 using QaaS.Runner.Sessions.Session.Builders;
 using QaaS.Runner.Storage;
-using ILogger = Microsoft.Extensions.Logging.ILogger;
 using static QaaS.Framework.SDK.ExecutionObjects.ExecutionType;
+using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 [assembly: InternalsVisibleTo("QaaS.Runner.Tests")]
 [assembly: InternalsVisibleTo("QaaS.Runner.Sessions.Tests")]
@@ -304,7 +304,7 @@ public class ExecutionBuilder()
         return resolvedDataSources;
     }
 
-    private IEnumerable<ISession> BuildSessions(ILifetimeScope scope)
+    private List<ISession> BuildSessions(ILifetimeScope scope)
     {
         // Assigning session stage default as the index in Sessions list
         Sessions = Sessions is null
@@ -319,19 +319,23 @@ public class ExecutionBuilder()
                 )
                 .ToArray();
 
-        // Build sessions
-        var sessions = Sessions
-            .Select(session =>
-            {
-                // Resolve hooks
-                var hooks =
-                    session.Probes != null
-                        ? scope.Resolve<IList<KeyValuePair<string, IProbe>>>()
-                        : new List<KeyValuePair<string, IProbe>>();
+        // Resolve probe definitions for validation in every execution mode. Preview
+        // and replay never run sessions, so opening clients here would contact the
+        // system under test even when only stored data is needed.
+        var hooks = Sessions.Any(session => session.Probes != null)
+            ? scope.Resolve<IList<KeyValuePair<string, IProbe>>>()
+            : new List<KeyValuePair<string, IProbe>>();
+        if (Type is Assert or Template)
+            return [];
 
-                return session.Build(Context, hooks);
-            })
-            .ToList();
+        var sessions = new List<ISession>(Sessions.Length);
+        foreach (var definition in Sessions)
+        {
+            var session = definition.Build(Context, hooks);
+            // An execution can fail to build or be disposed before this session starts.
+            scope.Disposer.AddInstanceForDisposal(session.ActionLifetime);
+            sessions.Add(session);
+        }
 
         return sessions;
     }
@@ -1157,7 +1161,7 @@ public class ExecutionBuilder()
             // Materializing the builders once keeps component counts stable for logging and avoids
             // rebuilding hook-backed objects when the lists are resolved into execution logics.
             var builtDataSources = BuildDataSources(scope).ToList();
-            var builtSessions = BuildSessions(scope).ToList();
+            var builtSessions = BuildSessions(scope);
             var builtStorages = BuildStorages().ToList();
             var builtAssertions = BuildAssertions(scope).ToList();
             var builtReports = BuildReports().ToList();

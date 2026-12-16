@@ -42,11 +42,19 @@ public sealed class IterableSerializableDataIterator
     /// <summary>
     ///     Iterate over the iterable data while returning both the original value and the serialized value.
     /// </summary>
-    public IEnumerable<(Data<object> Original, Data<object> Serialized)> IterateWithOriginal()
+    public IEnumerable<(Data<object> Original, Data<object> Serialized)> IterateWithOriginal() =>
+        IterateWithOriginal(saveHistory: true);
+
+    // Actions carry both values to the acknowledgement. Only public iterator calls
+    // need to retain a history accessible through GetDataBeforeSerialization.
+    internal IEnumerable<(Data<object> Original, Data<object> Serialized)> IterateWithOriginal(
+        bool saveHistory
+    )
     {
         foreach (var item in _iterableData ?? [])
         {
-            IteratedData.Add(item);
+            if (saveHistory)
+                IteratedData.Add(item);
             yield return (item, Serialize(item));
         }
     }

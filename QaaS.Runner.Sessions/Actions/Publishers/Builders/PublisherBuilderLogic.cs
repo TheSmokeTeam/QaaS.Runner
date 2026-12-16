@@ -10,7 +10,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.Protocols.Factories;
+using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Session;
@@ -27,6 +27,22 @@ namespace QaaS.Runner.Sessions.Actions.Publishers.Builders;
 
 public partial class PublisherBuilder
 {
+    /// <summary>
+    /// Keeps at most <paramref name="limit"/> completed messages for this action.
+    /// </summary>
+    /// <remarks>
+    /// A null limit keeps all records. A zero limit runs the action without retaining its records.
+    /// Any live readers, subsequent actions, storage and assertions see only the captured records.
+    /// Parallel workers can finish in any order.
+    /// </remarks>
+    /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
+    public PublisherBuilder WithCaptureLimit(int? limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(limit.GetValueOrDefault());
+        CaptureLimit = limit;
+        return this;
+    }
+
     /// <summary>
     /// Sets the name used for the current Runner publisher builder instance.
     /// </summary>
@@ -477,6 +493,7 @@ public partial class PublisherBuilder
     )
     {
         ISenderConfig? type = null;
+        IDisposable? ownedProtocol = null;
         try
         {
             var allTypes = new List<ISenderConfig?>
@@ -534,8 +551,9 @@ public partial class PublisherBuilder
                 DataFilter,
                 timeZoneId
             );
+            var factoryOverride = context.GetSessionActionOverrides()?.Publisher;
             var (sender, chunkSender) =
-                context.GetSessionActionOverrides()?.Publisher?.Invoke(overrideRequest)
+                factoryOverride?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateSender(
                     Chunk != null,
                     type,
@@ -543,6 +561,14 @@ public partial class PublisherBuilder
                     DataFilter,
                     timeZoneId
                 );
+            if (
+                factoryOverride == null
+                && sender is KafkaTopicProtocol or RabbitMqProtocol or SocketProtocol or S3Protocol
+            )
+                ownedProtocol = (IDisposable)sender;
+            else if (factoryOverride == null && chunkSender is RabbitMqProtocol rabbit)
+                ownedProtocol = rabbit;
+
             var publisherTypeName =
                 sender?.GetType().Name ?? chunkSender?.GetType().Name ?? "Unknown";
 
@@ -568,6 +594,10 @@ public partial class PublisherBuilder
                         DataSourceNames,
                         context.Logger
                     )
+                    {
+                        OwnedProtocol = ownedProtocol,
+                        CaptureLimit = CaptureLimit,
+                    }
                 : chunkSender != null
                     ? new ChunkPublisher(
                         Name!,
@@ -586,10 +616,16 @@ public partial class PublisherBuilder
                         context.Logger,
                         Chunk.MaxBytes
                     )
+                    {
+                        OwnedProtocol = ownedProtocol,
+                        CaptureLimit = CaptureLimit,
+                    }
                 : null;
         }
         catch (Exception e)
         {
+            if (ownedProtocol != null)
+                new[] { ownedProtocol }.DisposeOfEnumerable("incomplete action", context.Logger);
             actionFailures.AppendActionFailure(
                 e,
                 sessionName,

@@ -5,6 +5,7 @@ using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.ExecutionObjects;
 using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Session.CommunicationDataObjects;
+using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Runner.Infrastructure;
 using QaaS.Runner.Sessions.Actions;
@@ -50,7 +51,27 @@ public class Session : ISession
         _collectors = collectors;
         RunUntilStage = runUntil;
         _context = context;
+        ActionLifetime = new SessionActions(this);
     }
+
+    // The execution scope is a fallback for sessions that never run. A completed
+    // session releases its clients immediately, even in a long sequence of stages.
+    internal SessionActions ActionLifetime { get; }
+
+    internal sealed class SessionActions(Session owner) : IDisposable
+    {
+        private Session? _pending = owner;
+
+        internal Session? Claim() => Interlocked.Exchange(ref _pending, null);
+
+        public void Dispose() => Claim()?.DisposeActions();
+    }
+
+    private void DisposeActions() =>
+        _stages
+            .Values.SelectMany(stage => stage.GetActions())
+            .Concat<Action>(_collectors ?? [])
+            .DisposeOfEnumerable("session actions", _context.Logger);
 
     public string Name { get; }
     private bool SaveData { get; }
@@ -79,6 +100,8 @@ public class Session : ISession
     /// <inheritdoc />
     public async Task<SessionData?> RunAsync(ExecutionData executionData)
     {
+        // A sibling can fail and close the execution scope before this session finishes.
+        ActionLifetime.Claim();
         List<Task<Tuple<Action, InternalCommunicationData<object>>?>>? actionsTasks = null;
         SessionData? sessionData = null;
 
@@ -134,10 +157,7 @@ public class Session : ISession
         finally
         {
             actionsTasks.DisposeOfEnumerable("session tasks", _context.Logger);
-            _stages
-                .Values.SelectMany(stage => stage.GetActions())
-                .Concat<Action>(_collectors ?? [])
-                .DisposeOfEnumerable("session actions", _context.Logger);
+            DisposeActions();
             _context.RemoveRunningSession(Name);
         }
 
@@ -251,7 +271,7 @@ public class Session : ISession
                 sessionData.Inputs.Add(internalCommunicationData with { Name = action!.Name });
             }
 
-            if (internalCommunicationData?.Output != null)
+            if (internalCommunicationData?.Output is { } output)
             {
                 // Outputs use a dedicated property because an action can capture input and
                 // output in the same internal result object. Materialize a separate public
@@ -260,9 +280,11 @@ public class Session : ISession
                 sessionData.Outputs.Add(
                     new CommunicationData<object>
                     {
-                        Data = internalCommunicationData
-                            .Output.Where(output => output != null)
-                            .ToList()!,
+                        // Most actions produce a dense list. Copy its references in bulk while
+                        // still filtering missing responses from sparse lists.
+                        Data = output.Contains(null)
+                            ? output.Where(item => item != null).ToList()!
+                            : new List<DetailedData<object>>(output!),
                         Name = action!.Name,
                         SerializationType = serializationType,
                     }

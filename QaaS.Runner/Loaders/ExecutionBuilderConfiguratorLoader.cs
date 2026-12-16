@@ -1,10 +1,18 @@
 using System.Reflection;
 using Microsoft.Extensions.Logging;
+using QaaS.Framework.Providers.ObjectCreation;
 
 namespace QaaS.Runner.Loaders;
 
 internal static class ExecutionBuilderConfiguratorLoader
 {
+    // Keep the original scan when running with a Framework version without the
+    // dependency filter. Both paths apply the same visibility and constructor rules.
+    private static readonly Func<Type, Assembly[], Assembly[]>? SelectCandidates =
+        typeof(ByNameObjectCreator)
+            .GetMethod("GetImplementationCandidates", [typeof(Type), typeof(Assembly[])])
+            ?.CreateDelegate<Func<Type, Assembly[], Assembly[]>>();
+
     public static IReadOnlyList<IExecutionBuilderConfigurator> Load(ILogger logger)
     {
         return Load(logger, Assembly.GetEntryAssembly(), GetCandidateAssemblies());
@@ -60,7 +68,9 @@ internal static class ExecutionBuilderConfiguratorLoader
             }
         }
 
-        return assemblies.Values;
+        return SelectCandidates == null
+            ? assemblies.Values
+            : SelectCandidates(typeof(IExecutionBuilderConfigurator), assemblies.Values.ToArray());
     }
 
     private static void AddAssembly(IDictionary<string, Assembly> assemblies, Assembly? assembly)

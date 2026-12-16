@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Abstractions;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -44,6 +45,12 @@ public class AllureReporter : BaseReporter
         { AssertionSeverity.Blocker, SeverityLevel.blocker },
     };
 
+    private static readonly JsonSerializerOptions SessionAttachmentOptions = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     private readonly ConcurrentDictionary<string, byte> _alreadySavedAttachments = new();
     private readonly ConcurrentDictionary<string, Lazy<string>> _savedAttachmentSources = new();
 
@@ -60,6 +67,19 @@ public class AllureReporter : BaseReporter
         byte[] attachmentContent,
         string attachmentDirectory,
         string attachmentFileName
+    )
+    {
+        SaveCompatibilityAttachment(
+            attachmentDirectory,
+            attachmentFileName,
+            path => FileSystem.File.WriteAllBytes(path, attachmentContent)
+        );
+    }
+
+    private void SaveCompatibilityAttachment(
+        string attachmentDirectory,
+        string attachmentFileName,
+        Action<string> write
     )
     {
         var safeAttachmentDirectory = RunnerFileSystemExtensions.NormalizeRelativePath(
@@ -89,7 +109,7 @@ public class AllureReporter : BaseReporter
                 attachmentDirectoryPath,
                 safeAttachmentFileName
             );
-            FileSystem.File.WriteAllBytes(attachmentFullPath, attachmentContent);
+            write(attachmentFullPath);
             Context.Logger.LogDebug(
                 "Saved compatibility attachment to {AttachmentFullPath}",
                 attachmentFullPath
@@ -189,11 +209,12 @@ public class AllureReporter : BaseReporter
         };
     }
 
-    private string SaveAttachmentIfNotAlreadySaved(
-        byte[] attachmentContent,
+    private string GetOrCreateAttachmentSource(
         string attachmentDirectory,
         string attachmentFileName,
-        string attachmentType
+        string attachmentType,
+        Action<string, string, string> write,
+        Action? validateRepeatedData = null
     )
     {
         var safeAttachmentDirectory = RunnerFileSystemExtensions.NormalizeRelativePath(
@@ -212,17 +233,12 @@ public class AllureReporter : BaseReporter
                 EnsureResultsDirectoryExists();
                 var source =
                     $"{Guid.NewGuid():N}{AllureConstants.ATTACHMENT_FILE_SUFFIX}{ResolveAttachmentExtension(safeAttachmentFileName, attachmentType)}";
-                SaveAttachmentIfNotAlreadySaved(
-                    attachmentContent,
-                    safeAttachmentDirectory,
-                    safeAttachmentFileName
-                );
                 var resultsDirectory = Path.GetFullPath(AllureLifecycle.Instance.ResultsDirectory);
                 var attachmentFullPath = RunnerFileSystemExtensions.CombineUnderRoot(
                     resultsDirectory,
                     source
                 );
-                FileSystem.File.WriteAllBytes(attachmentFullPath, attachmentContent);
+                write(attachmentFullPath, safeAttachmentDirectory, safeAttachmentFileName);
                 Context.Logger.LogDebug(
                     "Saved attachment to {AttachmentFullPath}",
                     attachmentFullPath
@@ -233,17 +249,18 @@ public class AllureReporter : BaseReporter
         );
         var savedAttachment = _savedAttachmentSources.GetOrAdd(attachmentKey, candidateAttachment);
 
+        // Each assertion must still report its own serialization errors on a cache hit.
+        if (!ReferenceEquals(candidateAttachment, savedAttachment))
+            validateRepeatedData?.Invoke();
         try
         {
             return savedAttachment.Value;
         }
         catch
         {
-            if (
-                _savedAttachmentSources.TryGetValue(attachmentKey, out var currentAttachment)
-                && ReferenceEquals(savedAttachment, currentAttachment)
-            )
-                _savedAttachmentSources.TryRemove(attachmentKey, out _);
+            _savedAttachmentSources.TryRemove(
+                new KeyValuePair<string, Lazy<string>>(attachmentKey, savedAttachment)
+            );
             throw;
         }
     }
@@ -259,20 +276,103 @@ public class AllureReporter : BaseReporter
         {
             SessionFailures = ActionFailureNormalizer.Normalize(sessionData.SessionFailures),
         };
-        return SaveDataToAllure(
-            SessionDataSerialization.SerializeSessionData(
-                normalizedSessionData,
-                new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-                }
+        var fileName = $"{sessionData.Name}.json";
+        var directory = GetAttachmentDirectory(sessionAttachmentsDirectory);
+        // Existing reporters can intercept and modify the complete attachment in the virtual hook.
+        // Custom file systems can likewise intercept the original byte-array methods.
+        if (
+            GetType() != typeof(AllureReporter)
+            || FileSystem.GetType() != typeof(FileSystem)
+            || (
+                sessionData.Inputs is not { Count: > 0 }
+                && sessionData.Outputs is not { Count: > 0 }
+            )
+        )
+            return SaveDataToAllure(
+                SessionDataSerialization.SerializeSessionData(
+                    normalizedSessionData,
+                    SessionAttachmentOptions
+                ),
+                fileName,
+                directory,
+                nameof(SessionData),
+                JsonAttachmentType
+            );
+
+        // Use the SDK wire types and body serializers. Materialize the projection before deduplication
+        // so invalid captures still fail even when an earlier assertion attached this session.
+        var data = SessionDataJson.Prepare(normalizedSessionData);
+        return new Attachment
+        {
+            name = nameof(SessionData),
+            type = JsonAttachmentType,
+            source = GetOrCreateAttachmentSource(
+                directory,
+                fileName,
+                JsonAttachmentType,
+                (path, folder, file) => SaveSessionAttachment(path, folder, file, data),
+                () => JsonSerializer.Serialize(Stream.Null, data, SessionAttachmentOptions)
             ),
-            $"{sessionData.Name}.json",
-            GetAttachmentDirectory(sessionAttachmentsDirectory),
-            nameof(SessionData),
-            JsonAttachmentType
-        );
+        };
+    }
+
+    private void SaveSessionAttachment(
+        string path,
+        string directory,
+        string fileName,
+        SerializedSessionData data
+    )
+    {
+        // Sessions can exceed the length of a byte array. Write the two copies from the same
+        // serializer pass and publish the logical path only after all metadata serialized.
+        var flat = FileSystem.File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (flat)
+            {
+                var written = false;
+                SaveCompatibilityAttachment(
+                    directory,
+                    fileName,
+                    destination =>
+                    {
+                        var temporary = Path.Join(
+                            Path.GetDirectoryName(destination),
+                            $".qaas-{Guid.NewGuid():N}.tmp"
+                        );
+                        var raw = FileSystem.File.Open(
+                            temporary,
+                            FileMode.CreateNew,
+                            FileAccess.Write,
+                            FileShare.None
+                        );
+                        try
+                        {
+                            using (raw)
+                            using (var copies = new AttachmentStream(flat, raw))
+                                JsonSerializer.Serialize(copies, data, SessionAttachmentOptions);
+                            flat.Flush();
+                            if (FileSystem.File.Exists(destination))
+                                FileSystem.File.Copy(temporary, destination, true);
+                            else
+                                FileSystem.File.Move(temporary, destination);
+                            written = true;
+                        }
+                        finally
+                        {
+                            FileSystem.File.Delete(temporary);
+                        }
+                    }
+                );
+                if (!written)
+                    JsonSerializer.Serialize(flat, data, SessionAttachmentOptions);
+            }
+        }
+        catch
+        {
+            FileSystem.File.Delete(path);
+            throw;
+        }
     }
 
     private Attachment SaveConfigurationTemplateToAllure(IConfiguration configuration)
@@ -377,7 +477,16 @@ public class AllureReporter : BaseReporter
         return new Attachment
         {
             name = name,
-            source = SaveAttachmentIfNotAlreadySaved(data, attachmentDirectory, fileName, type),
+            source = GetOrCreateAttachmentSource(
+                attachmentDirectory,
+                fileName,
+                type,
+                (path, directory, file) =>
+                {
+                    SaveAttachmentIfNotAlreadySaved(data, directory, file);
+                    FileSystem.File.WriteAllBytes(path, data);
+                }
+            ),
             type = type,
         };
     }

@@ -23,6 +23,16 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("The name of the consumer")]
     public string? Name { get; internal set; }
 
+    /// <summary>
+    /// Limits the messages retained for live readers, session history, storage and assertions.
+    /// </summary>
+    [Range(0, int.MaxValue)]
+    [Description(
+        "Keep up to this many completed messages across the entire action. "
+            + "Omit to keep all records. Zero keeps none. I/O, deserialization and policies still run."
+    )]
+    public int? CaptureLimit { get; internal set; }
+
     [Required]
     [Description("The consumption timeout in milliseconds" +
                  " (timeout is the time since last message was read by the consumer)")]
