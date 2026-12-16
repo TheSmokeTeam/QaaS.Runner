@@ -715,7 +715,8 @@ public partial class TransactionBuilder : ICloneable<TransactionBuilder>
                 DataSourceNames,
                 context.Logger,
                 SendEmptyRequest,
-                ownedResource
+                ownedResource,
+                Temporal?.ConfigurationDataSource
             )
             {
                 CaptureLimit = CaptureLimit,

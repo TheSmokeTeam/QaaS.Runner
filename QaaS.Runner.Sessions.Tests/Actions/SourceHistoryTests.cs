@@ -43,7 +43,7 @@ public class SourceHistoryTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void Generators_SeeTheHistoryAtEachRetrievalAndEarlierSnapshotsStayImmutable(
+    public void Generators_KeepTransactionHistoryFixedAndRefreshPublisherHistoryAtRetrieval(
         bool transaction
     )
     {
@@ -152,7 +152,16 @@ public class SourceHistoryTests
 
         Assert.That(snapshots, Has.Count.EqualTo(3));
         Assert.That(snapshots[0], Is.Empty);
-        Assert.That(snapshots[1].Single(), Is.SameAs(first));
-        Assert.That(snapshots[2].Single(), Is.SameAs(second));
+        Assert.That(history[1], Is.SameAs(second));
+        if (transaction)
+        {
+            Assert.That(snapshots[1], Is.SameAs(snapshots[0]));
+            Assert.That(snapshots[2], Is.SameAs(snapshots[0]));
+        }
+        else
+        {
+            Assert.That(snapshots[1].Single(), Is.SameAs(first));
+            Assert.That(snapshots[2].Single(), Is.SameAs(second));
+        }
     }
 }

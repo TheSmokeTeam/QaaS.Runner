@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Policies.Exceptions;
 using QaaS.Framework.Protocols.Protocols;
+using QaaS.Framework.SDK.ConfigurationObjectFilters;
 using QaaS.Framework.SDK.ConfigurationObjects;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.DataSourceObjects;
@@ -21,6 +22,8 @@ namespace QaaS.Runner.Sessions.Actions.Transactions;
 
 public class Transaction : StagedAction
 {
+    private readonly string? _configurationDataSource;
+    private object? _configurationBody;
     private readonly string[]? _dataSourceNames;
     private readonly string[]? _dataSourcePatterns;
     private readonly SerializationType? _deserializationType;
@@ -104,12 +107,14 @@ public class Transaction : StagedAction
         string[]? dataSourceNames,
         ILogger logger,
         bool sendEmptyRequest,
-        IDisposable? ownedResource = null
+        IDisposable? ownedResource = null,
+        string? configurationDataSource = null
     )
         : base(name, stage, policies, logger)
     {
         _transactor = transactor;
         _ownedResource = ownedResource;
+        _configurationDataSource = configurationDataSource;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -171,17 +176,31 @@ public class Transaction : StagedAction
         }
         else
         {
-            _generatedData = Selection
-                .Sources(dataSources, _dataSourcePatterns, _dataSourceNames)
-                .SelectMany(ds =>
-                    ds.Retrieve(
-                        ranSessions is { Count: 0 }
-                            ? ImmutableList<SessionData>.Empty
-                            : ranSessions
-                                .Where(sessionData => sessionData != null)
-                                .ToImmutableList()!
-                    )
-                );
+            var sessions = ranSessions.OfType<SessionData>().ToImmutableList();
+            var primary = Selection.Sources(dataSources, _dataSourcePatterns, _dataSourceNames);
+            if (_configurationDataSource is { } name)
+            {
+                var matches = dataSources
+                    .Where(ds => NameFilters.DataSource(ds, name))
+                    .Take(2)
+                    .ToArray();
+                if (matches.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must match exactly one source."
+                    );
+                primary = primary.Where(ds => !NameFilters.DataSource(ds, name)).ToArray();
+                if (!primary.Any())
+                    throw new InvalidOperationException(
+                        $"Select a primary input source in addition to Temporal.ConfigurationDataSource '{name}'."
+                    );
+                var settings = matches[0].Retrieve(sessions).Take(2).ToArray();
+                if (settings.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must yield exactly one item."
+                    );
+                _configurationBody = settings[0].Body;
+            }
+            _generatedData = primary.SelectMany(ds => ds.Retrieve(sessions));
             _iterableSerializableSaveIterator = new IterableSerializableDataIterator(
                 _generatedData,
                 _serializer
@@ -306,11 +325,20 @@ public class Transaction : StagedAction
         foreach (
             var pair in _iterableSerializableSaveIterator.IterateWithOriginal(saveHistory: false)
         )
+        {
+            var request = pair.Serialized;
+            if (_configurationDataSource != null)
+                request = new Data<object>
+                {
+                    Body = new TemporalActivityArguments(request.Body, _configurationBody),
+                    MetaData = request.MetaData,
+                };
             yield return (
                 pair.Original,
-                pair.Serialized,
+                request,
                 _transactor is TemporalProtocol ? checked(_temporalIndex++) : checked(index++)
             );
+        }
     }
 
     private IEnumerable<(
