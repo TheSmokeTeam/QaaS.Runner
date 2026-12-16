@@ -13,21 +13,38 @@ internal static class ActionFailureNormalizer
     {
         ArgumentNullException.ThrowIfNull(actionFailures);
 
-        return actionFailures
-            .Select(NormalizeActionFailure)
-            .GroupBy(normalizedFailure => normalizedFailure.SemanticKey)
-            .Select(group =>
-                group
-                    .OrderByDescending(normalizedFailure =>
-                        normalizedFailure.DiagnosticCompleteness
-                    )
-                    .ThenBy(
-                        normalizedFailure => normalizedFailure.DiagnosticKey,
-                        StringComparer.Ordinal
-                    )
-                    .First()
-                    .Failure
+        // Sessions usually have no failures. One failure still needs text normalization,
+        // but neither case needs grouping or sorting. Leave custom enumerables untouched.
+        if (
+            actionFailures is List<ActionFailure> { Count: <= 1 } failures
+            && failures.GetType() == typeof(List<ActionFailure>)
+        )
+        {
+            var normalized = new List<ActionFailure>(failures.Count);
+            foreach (var failure in failures)
+                normalized.Add(NormalizeActionFailure(failure).Failure);
+            return normalized;
+        }
+
+        // Keep only the most complete diagnostic for each cause. Preserve the first
+        // match when the ordinal tie-breaker is also equal.
+        var selected = new Dictionary<FailureKey, NormalizedActionFailure>();
+        foreach (var item in actionFailures)
+        {
+            var next = NormalizeActionFailure(item);
+            if (
+                !selected.TryGetValue(next.SemanticKey, out var current)
+                || next.DiagnosticCompleteness > current.DiagnosticCompleteness
+                || (
+                    next.DiagnosticCompleteness == current.DiagnosticCompleteness
+                    && string.CompareOrdinal(next.DiagnosticKey, current.DiagnosticKey) < 0
+                )
             )
+                selected[next.SemanticKey] = next;
+        }
+
+        return selected
+            .Values.Select(normalizedFailure => normalizedFailure.Failure)
             .OrderBy(failure => failure.Action ?? string.Empty, StringComparer.Ordinal)
             .ThenBy(failure => failure.ActionType, StringComparer.Ordinal)
             .ThenBy(failure => failure.Name, StringComparer.Ordinal)

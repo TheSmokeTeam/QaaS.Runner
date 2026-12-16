@@ -6,6 +6,7 @@ using System.IO.Abstractions;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Allure.Commons;
@@ -14,6 +15,10 @@ using Moq;
 using NUnit.Framework;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Hooks.Assertion;
+using QaaS.Framework.SDK.Session;
+using QaaS.Framework.SDK.Session.CommunicationDataObjects;
+using QaaS.Framework.SDK.Session.DataObjects;
+using QaaS.Framework.SDK.Session.MetaDataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Assertions.AssertionObjects;
@@ -1091,6 +1096,284 @@ public class AllureReporterTests
             Assert.That(reporter.LastAttachmentFileName, Is.EqualTo("payload.json"));
             AssertAllureAttachmentSourceContract([attachmentSource]);
         });
+    }
+
+    private static void ReportSession(AllureReporter reporter, SessionData session)
+    {
+        reporter.SaveSessionData = true;
+        reporter.SaveLogs = false;
+        reporter.SaveTemplate = false;
+        reporter.SaveAttachments = false;
+        reporter.WriteTestResults(
+            new AssertionResult
+            {
+                Assertion = new Assertion
+                {
+                    Name = "telemetry",
+                    AssertionName = "VerifyTelemetry",
+                    SessionDataList = new[] { session }.ToImmutableList(),
+                    StatusesToReport = null,
+                },
+                AssertionStatus = AssertionStatus.Passed,
+                TestDurationMs = 10,
+                Flaky = new Flaky { IsFlaky = false, FlakinessReasons = [] },
+            }
+        );
+    }
+
+    private static SessionData Capture(string name, object payload, int count)
+    {
+        var now = DateTime.UtcNow;
+        return new SessionData
+        {
+            Name = name,
+            UtcStartTime = now.AddSeconds(-1),
+            UtcEndTime = now,
+            SessionFailures = [],
+            Inputs =
+            [
+                new CommunicationData<object>
+                {
+                    Name = "bytes",
+                    Data = Enumerable
+                        .Repeat(new DetailedData<object> { Body = payload, Timestamp = now }, count)
+                        .ToList(),
+                },
+            ],
+            Outputs =
+            [
+                new CommunicationData<object>
+                {
+                    Name = "receipt",
+                    SerializationType = SerializationType.Json,
+                    Data = [new DetailedData<object> { Body = "received & verified" }],
+                },
+                new CommunicationData<object>
+                {
+                    Name = "null",
+                    Data = [new DetailedData<object>()],
+                },
+            ],
+        };
+    }
+
+    // Hook metadata can have a converter that observes the SDK options.
+    [JsonConverter(typeof(HeaderConverter))]
+    private sealed class Header { }
+
+    private sealed class HeaderConverter : JsonConverter<Header>
+    {
+        public override void Write(
+            Utf8JsonWriter writer,
+            Header value,
+            JsonSerializerOptions options
+        ) => writer.WriteNumberValue(options.DefaultBufferSize);
+
+        public override Header Read(
+            ref Utf8JsonReader reader,
+            Type type,
+            JsonSerializerOptions options
+        ) => throw new NotSupportedException();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WriteTestResults_MixedSession_BothCopiesMatchSdkSerialization(bool useOverride)
+    {
+        var tracking = new TrackingAllureReporter
+        {
+            Context = new Context { Logger = Globals.Logger },
+            FileSystem = new FileSystem(),
+        };
+        var session = Capture("payload", new byte[] { 0, 17, 255 }, 7);
+        var inputs = session.Inputs!.Single().Data;
+        inputs[0] = inputs[0] with
+        {
+            MetaData = new MetaData
+            {
+                Kafka = new Kafka
+                {
+                    Headers = new Dictionary<string, object?> { ["id"] = new Header() },
+                },
+            },
+        };
+        var expected = SessionDataSerialization.SerializeSessionData(
+            session,
+            new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            }
+        );
+
+        ReportSession(useOverride ? tracking : Reporter!, session);
+
+        var raw = Directory
+            .GetFiles(AllureResultsFolder, "payload.json", SearchOption.AllDirectories)
+            .Single();
+        var flat = Directory.GetFiles(AllureResultsFolder, "*-attachment.json").Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllBytes(raw), Is.EqualTo(expected));
+            Assert.That(File.ReadAllBytes(flat), Is.EqualTo(expected));
+            Assert.That(tracking.SaveCalls, Is.EqualTo(useOverride ? 1 : 0));
+        });
+    }
+
+    [Test]
+    public void WriteTestResults_SessionSerializationFails_CanRetryWithoutPartialFiles()
+    {
+        var reporter = Reporter!;
+        Assert.Throws<InvalidCastException>(() =>
+            ReportSession(reporter, Capture("retry", "invalid raw bytes", 1))
+        );
+        if (Directory.Exists(AllureResultsFolder))
+            Assert.That(
+                Directory.GetFiles(AllureResultsFolder, "*.json", SearchOption.AllDirectories),
+                Is.Empty
+            );
+
+        ReportSession(reporter, Capture("retry", new byte[] { 1 }, 2));
+
+        Assert.That(
+            Directory.GetFiles(AllureResultsFolder, "*-attachment.json"),
+            Has.Length.EqualTo(1)
+        );
+        Assert.That(
+            Directory.GetFiles(AllureResultsFolder, "retry.json", SearchOption.AllDirectories),
+            Has.Length.EqualTo(1)
+        );
+    }
+
+    [Test]
+    public void WriteTestResults_RawSessionPathBlocked_RemovesFlatFileAndCanRetry()
+    {
+        var reporter = Reporter!;
+        var session = Capture("retry", new byte[] { 7 }, 2);
+        Directory.CreateDirectory(AllureResultsFolder);
+        var blocker = Path.Combine(AllureResultsFolder, "SessionsData");
+        File.WriteAllText(blocker, "keep");
+
+        Assert.Throws<IOException>(() => ReportSession(reporter, session));
+        Assert.That(File.ReadAllText(blocker), Is.EqualTo("keep"));
+        Assert.That(Directory.GetFiles(AllureResultsFolder, "*-attachment.json"), Is.Empty);
+
+        File.Delete(blocker);
+        ReportSession(reporter, session);
+
+        Assert.That(
+            Directory.GetFiles(AllureResultsFolder, "*-attachment.json"),
+            Has.Length.EqualTo(1)
+        );
+        Assert.That(
+            Directory.GetFiles(AllureResultsFolder, "retry.json", SearchOption.AllDirectories),
+            Has.Length.EqualTo(1)
+        );
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WriteTestResults_UnserializableMetadataAfterPayload_DoesNotReplacePriorSession(
+        bool priorReport
+    )
+    {
+        var reporter = Reporter!;
+        var session = Capture("telemetry", new byte[64 * 1024], 24);
+        var rawFolder = Path.Combine(AllureResultsFolder, "SessionsData", "0");
+        var rawFile = Path.Combine(rawFolder, "telemetry.json");
+        if (priorReport)
+            ReportSession(reporter, session);
+        else
+        {
+            Directory.CreateDirectory(rawFolder);
+            File.WriteAllText(rawFile, "original");
+        }
+
+        var previous = File.ReadAllBytes(rawFile);
+        var entries = session.Inputs!.Single().Data;
+        var valid = entries[^1];
+        entries[^1] = valid with
+        {
+            MetaData = new MetaData
+            {
+                RabbitMq = new RabbitMq
+                {
+                    Headers = new Dictionary<string, object?> { ["unsupported"] = typeof(string) },
+                },
+            },
+        };
+        Assert.Throws<NotSupportedException>(() => ReportSession(reporter, session));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                File.ReadAllBytes(rawFile).AsSpan().SequenceEqual(previous),
+                Is.True,
+                "Serialization failure must leave the previous file byte-for-byte intact."
+            );
+            Assert.That(
+                Directory.GetFiles(AllureResultsFolder, "*.tmp", SearchOption.AllDirectories),
+                Is.Empty
+            );
+            Assert.That(
+                Directory.GetFiles(AllureResultsFolder, "*-attachment.json"),
+                Has.Length.EqualTo(priorReport ? 1 : 0)
+            );
+        });
+        entries[^1] = valid;
+        ReportSession(reporter, session);
+        var flat = Directory.GetFiles(AllureResultsFolder, "*-attachment.json").Single();
+        Assert.That(
+            File.ReadAllBytes(flat).AsSpan().SequenceEqual(File.ReadAllBytes(rawFile)),
+            Is.True,
+            "The successful retry must produce identical raw and attached JSON."
+        );
+    }
+
+    [Test]
+    public void AttachmentStream_WritesBothCopiesWithoutClosingTheReportersStreams()
+    {
+        using var flat = new MemoryStream();
+        using var raw = new MemoryStream();
+        using (var copies = new AttachmentStream(flat, raw))
+        {
+            Assert.That(copies.CanWrite, Is.True);
+            Assert.That(copies.CanRead, Is.False);
+            Assert.That(copies.CanSeek, Is.False);
+            copies.Write(new byte[] { 1, 2, 3, 4 }, 1, 2);
+            copies.Write("ok"u8);
+            copies.Flush();
+            Assert.Throws<NotSupportedException>(() => copies.ReadExactly(new byte[1]));
+            Assert.Throws<NotSupportedException>(() => copies.Seek(0, SeekOrigin.Begin));
+            Assert.Throws<NotSupportedException>(() => copies.SetLength(0));
+            Assert.Throws<NotSupportedException>(() => _ = copies.Length);
+            Assert.Throws<NotSupportedException>(() => _ = copies.Position);
+            Assert.Throws<NotSupportedException>(() => copies.Position = 0);
+        }
+
+        Assert.That(flat.CanWrite, Is.True);
+        Assert.That(raw.CanWrite, Is.True);
+        Assert.That(flat.ToArray(), Is.EqualTo(new byte[] { 2, 3, (byte)'o', (byte)'k' }));
+        Assert.That(raw.ToArray(), Is.EqualTo(flat.ToArray()));
+    }
+
+    [Test]
+    public void WriteTestResults_LargeSession_DoesNotAllocateWholeAttachment()
+    {
+        var reporter = Reporter!;
+        var block = new byte[64 * 1024];
+        ReportSession(reporter, Capture("warmup", block, 2));
+        const int messageCount = 256;
+        var session = Capture("bulk", block, messageCount);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        ReportSession(reporter, session);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        var file = Directory
+            .GetFiles(AllureResultsFolder, "bulk.json", SearchOption.AllDirectories)
+            .Single();
+        Assert.That(new FileInfo(file).Length, Is.GreaterThan(block.Length * messageCount));
+        Assert.That(allocated, Is.LessThan(block.Length * messageCount));
     }
 
     [Test]
