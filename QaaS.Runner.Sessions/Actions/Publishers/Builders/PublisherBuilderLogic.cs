@@ -4,13 +4,13 @@ using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
 using QaaS.Framework.Protocols.ConfigurationObjects.MongoDb;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Redis;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Extensions;
@@ -511,8 +511,7 @@ public partial class PublisherBuilder
                 );
             }
 
-            type =
-                allTypes.FirstOrDefault(configuredType => configuredType != null)
+            type = allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in publisher {Name}"
                 );
@@ -547,8 +546,9 @@ public partial class PublisherBuilder
                 DataFilter,
                 timeZoneId
             );
-            var (sender, chunkSender) =
-                context.GetSessionActionOverrides()?.Publisher?.Invoke(overrideRequest)
+            var (sender, chunkSender) = context
+                .GetSessionActionOverrides()
+                ?.Publisher?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateSender(
                     Chunk != null,
                     type,
@@ -556,14 +556,24 @@ public partial class PublisherBuilder
                     DataFilter,
                     timeZoneId
                 );
-            var publisherTypeName =
-                sender?.GetType().Name ?? chunkSender?.GetType().Name ?? "Unknown";
+            var publisherTypeName = sender?.GetType().Name
+                ?? chunkSender?.GetType().Name
+                ?? "Unknown";
 
             context.Logger.LogDebugWithMetaData(
                 "Started building Publisher of type {type}",
                 context.GetMetaDataOrDefault(),
                 new object?[] { publisherTypeName }
             );
+
+            if (type is PacketSenderConfig)
+            {
+                if (Serialize != null || sender != null || chunkSender == null)
+                    throw new InvalidOperationException(
+                        "Packet requires a raw chunk sender without Serialize."
+                    );
+                return new PacketPublisher(this, chunkSender, context.Logger);
+            }
 
             return sender != null
                     ? new Publisher(

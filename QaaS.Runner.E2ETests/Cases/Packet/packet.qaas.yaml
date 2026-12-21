@@ -1,0 +1,52 @@
+anchors:
+  bench: &bench ${variables:bench}
+
+MetaData:
+  Team: QA
+  System: PacketLoopback
+
+DataSources:
+  - Name: Captures
+    Generator: FromFileSystem
+    GeneratorConfiguration:
+      DataArrangeOrder: AsciiAsc
+      FileSystem:
+        Path: Cases/Packet/frames
+        SearchPattern: '*.pcap'
+  - Name: Frames
+    Generator: FromPcap
+    DataSourceNames: [Captures]
+    Lazy: true
+    GeneratorConfiguration:
+      Count: 4
+
+Sessions:
+  - Name: PacketLoopback
+    Publishers:
+      - Name: Replay
+        Stage: 0
+        DataSourceNames: [Frames]
+        Chunk:
+          ChunkSize: 2
+        Packet:
+          <<: *bench
+          TransmitInterface: ${variables:tx}
+          ReplayRatePacketsPerSecond: 10
+          BurstPauseMs: 50
+          ReplayPacketCount: 4
+          ReplayDurationSeconds: 10
+    Consumers:
+      - Name: Capture
+        Stage: 0
+        TimeoutMs: 15000
+        Packet:
+          <<: *bench
+          CaptureInterface: ${variables:rx}
+          BpfFilter: 'udp dst port 49001'
+          CapturePacketCount: 3
+          CaptureDurationSeconds: 10
+
+Assertions:
+  - Name: FirstFrameAndOrder
+    Assertion: PacketRoundTripAssertion
+    SessionNames: [PacketLoopback]

@@ -1,0 +1,13 @@
+variables:
+  bench:
+    Host: bench.example.test
+    Username: qaas
+    Port: 22
+    HostKeySha256: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    PrivateKeyPath: /path/to/bench-key
+    OperatingSystem: Linux
+    RemoteTempDirectory: /tmp/qaas
+    TcpreplayPath: tcpreplay
+    DumpcapPath: dumpcap
+  tx: enp1s0
+  rx: enp2s0

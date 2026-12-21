@@ -23,6 +23,23 @@ public partial class PublisherBuilder : IValidatableObject
             return [];
         }
 
+        if (Packet != null && Serialize != null)
+            return
+            [
+                new ValidationResult(
+                    "Packet carries raw frame bytes. Omit Serialize.",
+                    [nameof(Serialize)]
+                ),
+            ];
+        if (Packet != null && Chunk != null && Chunk.ChunkSize is null or <= 0)
+            return
+            [
+                new ValidationResult(
+                    "Packet requires a positive Chunk.ChunkSize.",
+                    [nameof(Chunk)]
+                ),
+            ];
+
         var chunkMode = ProtocolChunkSupport.ResolveSenderMode(configuredProtocol);
         var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(
             configuredProtocol

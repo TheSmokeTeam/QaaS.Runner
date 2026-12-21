@@ -4,11 +4,11 @@ using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols.Factories;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Extensions;
@@ -284,6 +284,8 @@ public partial class ConsumerBuilder
         IReaderConfig? type = null;
         try
         {
+            if (ValidatePacket() is { } error)
+                throw new InvalidOperationException(error.ErrorMessage);
             var policies = PolicyBuilder.BuildPolicies(Policies);
             var serializationType = Deserialize?.Deserializer;
             var deserializerSpecificType = Deserialize?.SpecificType?.GetConfiguredType();
@@ -317,8 +319,7 @@ public partial class ConsumerBuilder
                 );
             }
 
-            type =
-                allTypes.FirstOrDefault(configuredType => configuredType != null)
+            type = allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in consumer {Name}"
                 );
@@ -338,22 +339,41 @@ public partial class ConsumerBuilder
                 DataFilter,
                 timeZoneId
             );
-            var (reader, chunkReader) =
-                context.GetSessionActionOverrides()?.Consumer?.Invoke(overrideRequest)
+            var (reader, chunkReader) = context
+                .GetSessionActionOverrides()
+                ?.Consumer?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateReader(
                     type,
                     context.Logger,
                     DataFilter,
                     timeZoneId
                 );
-            var consumerTypeName =
-                reader?.GetType().Name ?? chunkReader?.GetType().Name ?? "Unknown";
+            var consumerTypeName = reader?.GetType().Name
+                ?? chunkReader?.GetType().Name
+                ?? "Unknown";
 
             context.Logger.LogDebugWithMetaData(
                 "Started building Consumer of type {type}",
                 context.GetMetaDataOrDefault(),
                 new object?[] { consumerTypeName }
             );
+
+            if (type is PacketReaderConfig)
+            {
+                if (reader != null || chunkReader == null)
+                    throw new InvalidOperationException(
+                        "Packet requires a raw chunk reader without Deserialize."
+                    );
+                return new PacketConsumer(
+                    Name!,
+                    chunkReader,
+                    timeout,
+                    Stage,
+                    policies,
+                    DataFilter,
+                    context.Logger
+                );
+            }
 
             return reader != null
                     ? new Consumer(

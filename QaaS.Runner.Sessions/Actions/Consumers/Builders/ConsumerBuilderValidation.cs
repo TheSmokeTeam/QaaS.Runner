@@ -21,6 +21,9 @@ public partial class ConsumerBuilder : IValidatableObject
             return [];
         }
 
+        if (ValidatePacket() is { } error)
+            return [error];
+
         var chunkMode = ProtocolChunkSupport.ResolveReaderMode(configuredProtocol);
         if (chunkMode != ProtocolChunkMode.SingleOrChunk)
         {
@@ -37,5 +40,22 @@ public partial class ConsumerBuilder : IValidatableObject
                 [propertyName]
             ),
         ];
+    }
+
+    private ValidationResult? ValidatePacket()
+    {
+        if (Packet == null)
+            return null;
+        if (TimeoutMs is null or <= 0)
+            return new ValidationResult(
+                "Packet requires a positive TimeoutMs.",
+                [nameof(TimeoutMs)]
+            );
+        if (Deserialize != null)
+            return new ValidationResult(
+                "Packet carries raw frame bytes. Omit Deserialize.",
+                [nameof(Deserialize)]
+            );
+        return null;
     }
 }
