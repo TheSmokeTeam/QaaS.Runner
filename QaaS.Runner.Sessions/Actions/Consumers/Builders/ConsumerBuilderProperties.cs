@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using QaaS.Framework.Configurations.CustomValidationAttributes;
 using QaaS.Framework.Infrastructure;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
@@ -72,7 +74,16 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("Consumes messages from IbmMq queue")]
     public IbmMqReaderConfig? IbmMqQueue { get; internal set; }
 
+    /// <summary>Packet capture configuration for the bench consumer.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
+    [NullIfAny(nameof(InvalidTimeoutMs), true)]
+    [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Deserialize)], false)]
+    [Description("Captures raw packets from a bench NIC over SSH")]
+    public PacketReaderConfig? Packet { get; internal set; }
+
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]
     public DeserializeConfig? Deserialize { get; internal set; }
+
+    private bool InvalidTimeoutMs => TimeoutMs is null or <= 0;
 }

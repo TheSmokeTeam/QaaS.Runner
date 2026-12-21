@@ -7,6 +7,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
 using QaaS.Framework.Protocols.ConfigurationObjects.MongoDb;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Redis;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
@@ -81,7 +82,18 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     public MongoDbCollectionSenderConfig? MongoDbCollection { get; internal set; }
     [Description("Publishes files to a remote machine using SFTP")]
     public SftpSenderConfig? Sftp { get; internal set; }
+
+    /// <summary>Packet replay configuration for the bench publisher.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
+    [NullIfAny([nameof(HasParallelWorkers), nameof(InvalidChunkSize)], true, true)]
+    [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Serialize)], false)]
+    [Description("Replays raw packets through a bench NIC over SSH")]
+    public PacketSenderConfig? Packet { get; internal set; }
+
     [Description("The serializer to use to serialize the data to publish")]
     [DefaultValue(null)]
     public SerializeConfig? Serialize { get; internal set; }
+
+    private bool HasParallelWorkers => Parallel?.Parallelism > 1;
+    private bool InvalidChunkSize => Chunk != null && Chunk.ChunkSize is null or <= 0;
 }
