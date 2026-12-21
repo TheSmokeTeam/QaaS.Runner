@@ -180,6 +180,100 @@ public class PacketActionTests
         _sender.Verify(s => s.Connect(), Times.Never);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void IndependentlyBuiltActions_CoordinateInEitherRegistrationOrder(bool publishFirst)
+    {
+        using var publisher = Publisher().Build(_context, [], "test")!;
+        using var consumer = Consumer().Build(_context, [], "test")!;
+        if (publishFirst)
+            publisher.ExportRunningCommunicationData(_context, "test");
+        consumer.ExportRunningCommunicationData(_context, "test");
+        if (!publishFirst)
+            publisher.ExportRunningCommunicationData(_context, "test");
+
+        _sender.Setup(s => s.Connect()).Throws(new IOException("unreachable"));
+
+        Assert.Catch<IOException>(() => publisher.Act());
+        Assert.Catch<OperationCanceledException>(() => consumer.Act());
+        _reader.Verify(r => r.Connect(), Times.Never);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void DuplicatePacketActions_FailBeforeConnecting(bool duplicatePublisher)
+    {
+        var session = Session().AddPublisher(Publisher()).AddConsumer(Consumer());
+        if (duplicatePublisher)
+            session.AddPublisher(Publisher().Named("other-tx"));
+        else
+            session.AddConsumer(Consumer().Named("other-rx"));
+
+        var built = session.Build(_context, []);
+        Assert.That(
+            () => built.Run(_context.ExecutionData),
+            Throws.InvalidOperationException.With.Message.Contains("one Packet")
+        );
+        _sender.Verify(s => s.Connect(), Times.Never);
+        _reader.Verify(r => r.Connect(), Times.Never);
+    }
+
+    [Test]
+    public void SeparatelyRegisteredSessions_DoNotPairTheirPacketActions()
+    {
+        var other = CreationalFunctions.CreateContext("other", []);
+        other.SetSessionActionOverrides(_context.GetSessionActionOverrides()!);
+        using var publisher = Publisher().Build(_context, [], "test")!;
+        using var consumer = Consumer().Build(other, [], "other")!;
+        publisher.ExportRunningCommunicationData(_context, "test");
+        consumer.ExportRunningCommunicationData(other, "other");
+
+        publisher.Act();
+        consumer.Act();
+
+        Assert.That(_events, Is.EqualTo(new[] { "send3", "send2", "ready" }));
+    }
+
+    [Test]
+    public void PublisherAlone_UnrelatedConsumerBuildFailureDoesNotBlockReplay()
+    {
+        var result = Session()
+            .AddPublisher(Publisher())
+            .AddConsumer(new ConsumerBuilder().Named("unconfigured").WithTimeout(500))
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+
+        Assert.That(result.SessionFailures.Single().Name, Is.EqualTo("unconfigured"));
+        Assert.That(_events, Is.EqualTo(new[] { "send3", "send2" }));
+    }
+
+    [Test]
+    public void ConsumerAlone_UnrelatedPublisherBuildFailureDoesNotBlockCapture()
+    {
+        var result = Session()
+            .AddConsumer(Consumer())
+            .AddPublisher(new PublisherBuilder().Named("unconfigured"))
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+
+        Assert.That(result.SessionFailures.Single().Name, Is.EqualTo("unconfigured"));
+        Assert.That(_events, Is.EqualTo(new[] { "ready" }));
+    }
+
+    [Test]
+    public void Paired_InvalidPublisherCannotStartStandaloneCapture()
+    {
+        var result = Session()
+            .AddPublisher(Publisher().WithParallelism(2))
+            .AddConsumer(Consumer())
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+
+        Assert.That(result.SessionFailures, Is.Not.Empty);
+        _reader.Verify(r => r.Connect(), Times.Never);
+        _sender.Verify(s => s.Connect(), Times.Never);
+    }
+
     [Test]
     public void Paired_CaptureStartsBeforeAnyTransmission()
     {

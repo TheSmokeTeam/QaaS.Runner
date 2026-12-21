@@ -4,10 +4,8 @@ using QaaS.Framework.SDK.Hooks.Probe;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Runner.Sessions.Actions;
 using QaaS.Runner.Sessions.Actions.Collectors;
-using QaaS.Runner.Sessions.Actions.Consumers;
 using QaaS.Runner.Sessions.Actions.MockerCommands;
 using QaaS.Runner.Sessions.Actions.Probes;
-using QaaS.Runner.Sessions.Actions.Publishers;
 using QaaS.Runner.Sessions.Actions.Transactions.Builders;
 using ConsumerBuilder = QaaS.Runner.Sessions.Actions.Consumers.Builders.ConsumerBuilder;
 using PublisherBuilder = QaaS.Runner.Sessions.Actions.Publishers.Builders.PublisherBuilder;
@@ -131,9 +129,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder AddConsumer(ConsumerBuilder consumerBuilder)
     {
-        Consumers = Consumers is null
-            ? [consumerBuilder]
-            : Consumers.Append(consumerBuilder).ToArray();
+        Consumers = Consumers is null ? [consumerBuilder] : Consumers.Append(consumerBuilder).ToArray();
         return this;
     }
 
@@ -185,9 +181,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder AddPublisher(PublisherBuilder publisherBuilder)
     {
-        Publishers = Publishers is null
-            ? [publisherBuilder]
-            : Publishers.Append(publisherBuilder).ToArray();
+        Publishers = Publishers is null ? [publisherBuilder] : Publishers.Append(publisherBuilder).ToArray();
         return this;
     }
 
@@ -239,9 +233,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder AddTransaction(TransactionBuilder transactionBuilder)
     {
-        Transactions = Transactions is null
-            ? [transactionBuilder]
-            : Transactions.Append(transactionBuilder).ToArray();
+        Transactions = Transactions is null ? [transactionBuilder] : Transactions.Append(transactionBuilder).ToArray();
         return this;
     }
 
@@ -254,9 +246,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder UpdateTransaction(string name, TransactionBuilder transactionBuilder)
     {
-        Transactions = UpdateByName(Transactions, name, transactionBuilder, transaction =>
-            transaction.Name
-        );
+        Transactions = UpdateByName(Transactions, name, transactionBuilder, transaction => transaction.Name);
         return this;
     }
 
@@ -347,9 +337,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder AddCollector(CollectorBuilder collectorBuilder)
     {
-        Collectors = Collectors is null
-            ? [collectorBuilder]
-            : Collectors.Append(collectorBuilder).ToArray();
+        Collectors = Collectors is null ? [collectorBuilder] : Collectors.Append(collectorBuilder).ToArray();
         return this;
     }
 
@@ -414,14 +402,9 @@ public partial class SessionBuilder
     /// Use this method when working with the documented Runner session builder API surface in code. The change is stored on the current builder instance and is consumed by later build, validation, or execution steps.
     /// </remarks>
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
-    public SessionBuilder UpdateMockerCommand(
-        string name,
-        MockerCommandBuilder mockerCommandBuilder
-    )
+    public SessionBuilder UpdateMockerCommand(string name, MockerCommandBuilder mockerCommandBuilder)
     {
-        MockerCommands = UpdateByName(MockerCommands, name, mockerCommandBuilder, command =>
-            command.Name
-        );
+        MockerCommands = UpdateByName(MockerCommands, name, mockerCommandBuilder, command => command.Name);
         return this;
     }
 
@@ -474,9 +457,7 @@ public partial class SessionBuilder
     public SessionBuilder UpdateStage(int stageNumber, StageConfig stage)
     {
         var stages = Stages ?? [];
-        var existingIndex = Array.FindIndex(stages, configuredStage =>
-            configuredStage.StageNumber == stageNumber
-        );
+        var existingIndex = Array.FindIndex(stages, configuredStage => configuredStage.StageNumber == stageNumber);
         if (existingIndex < 0)
         {
             return this;
@@ -496,9 +477,7 @@ public partial class SessionBuilder
     /// <qaas-docs group="Configuration as Code" subgroup="Sessions" />
     public SessionBuilder RemoveStage(int stageNumber)
     {
-        Stages = (Stages ?? [])
-            .Where(configuredStage => configuredStage.StageNumber != stageNumber)
-            .ToArray();
+        Stages = (Stages ?? []).Where(configuredStage => configuredStage.StageNumber != stageNumber).ToArray();
         return this;
     }
 
@@ -523,63 +502,24 @@ public partial class SessionBuilder
         var actionFailures = new List<ActionFailure>();
 
         var publishers = (Publishers ??= [])
-            .Select(publisher =>
-                publisher.BuildWithTimeZone(context, actionFailures, Name!, TimeZoneId)
-            )
-            .Where(publisher => publisher != null)
-            .ToArray();
+            .Select(publisher => publisher.BuildWithTimeZone(context, actionFailures, Name!, TimeZoneId))
+            .Where(publisher => publisher != null).ToArray();
 
-        var transactions = (Transactions ??= [])
-            .Select(transaction => transaction.Build(context, actionFailures, Name!))
-            .Where(transaction => transaction != null)
-            .ToArray();
+        var transactions = (Transactions ??= []).Select(transaction => transaction.Build(context, actionFailures, Name!))
+            .Where(transaction => transaction != null).ToArray();
 
         var consumers = (Consumers ??= [])
-            .Select(consumer =>
-                consumer.BuildWithTimeZone(context, actionFailures, Name!, TimeZoneId)
-            )
-            .Where(consumer => consumer != null)
-            .ToArray();
+            .Select(consumer => consumer.BuildWithTimeZone(context, actionFailures, Name!, TimeZoneId))
+            .Where(consumer => consumer != null).ToArray();
 
-        var packetSenders = Publishers.Where(p => p.Packet != null).ToArray();
-        var packetReaders = Consumers.Where(c => c.Packet != null).ToArray();
-        if (packetSenders.Length > 1 || packetReaders.Length > 1)
-            throw new InvalidOperationException(
-                "Use one Packet publisher and one Packet consumer per session."
-            );
-        if (packetSenders.Length == 1 && packetReaders.Length == 1)
-        {
-            var tx = publishers.OfType<PacketPublisher>().SingleOrDefault();
-            var rx = consumers.OfType<PacketConsumer>().SingleOrDefault();
-            if (tx == null || rx == null)
-            {
-                // Preserve the builder failure and prevent a surviving peer from running alone.
-                publishers = publishers.Where(p => p is not PacketPublisher).ToArray();
-                consumers = consumers.Where(c => c is not PacketConsumer).ToArray();
-            }
-            else
-            {
-                var seconds =
-                    packetSenders[0].Packet!.CommandTimeoutSeconds
-                    + packetReaders[0].Packet!.CommandTimeoutSeconds;
-                tx.Startup = rx.Startup = new PacketStartup(TimeSpan.FromSeconds(seconds));
-            }
-        }
+        var probes = (Probes ??= []).Select(probe => probe.Build(context, probeHooks, actionFailures, Name!))
+            .Where(probe => probe != null).ToArray();
 
-        var probes = (Probes ??= [])
-            .Select(probe => probe.Build(context, probeHooks, actionFailures, Name!))
-            .Where(probe => probe != null)
-            .ToArray();
+        var mockerCommands = (MockerCommands ??= []).Select(mockerCommand => mockerCommand.Build(context, actionFailures, Name!))
+            .Where(mockerCommand => mockerCommand != null).ToArray();
 
-        var mockerCommands = (MockerCommands ??= [])
-            .Select(mockerCommand => mockerCommand.Build(context, actionFailures, Name!))
-            .Where(mockerCommand => mockerCommand != null)
-            .ToArray();
-
-        var collectors = (Collectors ??= [])
-            .Select(collector => collector.Build(context, actionFailures, Name!))
-            .Where(collector => collector != null)
-            .ToArray();
+        var collectors = (Collectors ??= []).Select(collector => collector.Build(context, actionFailures, Name!))
+            .Where(collector => collector != null).ToArray();
 
         var concurrentActionFailures = new ConcurrentBag<ActionFailure>(actionFailures);
         var stagedActions = new List<StagedAction>();
@@ -600,18 +540,14 @@ public partial class SessionBuilder
             collectors!,
             context,
             concurrentActionFailures,
-            RunUntilStage
-        );
+            RunUntilStage);
     }
 
     /// <summary>
     ///     Build all the stages and populates them with the built action based on the action builders
     /// </summary>
-    private Dictionary<int, Stage> BuildStages(
-        InternalContext context,
-        List<StagedAction> stagedActions,
-        ConcurrentBag<ActionFailure> actionFailures
-    )
+    private Dictionary<int, Stage> BuildStages(InternalContext context, List<StagedAction> stagedActions,
+        ConcurrentBag<ActionFailure> actionFailures)
     {
         var stages = new Dictionary<int, Stage>();
 
@@ -621,21 +557,10 @@ public partial class SessionBuilder
             {
                 var stageConfig = Stages?.FirstOrDefault(s => s.StageNumber == communication.Stage);
                 if (stageConfig != null)
-                    stages[communication.Stage] = new Stage(
-                        context,
-                        actionFailures,
-                        Name!,
-                        communication.Stage,
-                        stageConfig.TimeoutBefore,
-                        stageConfig.TimeoutAfter
-                    );
+                    stages[communication.Stage] = new Stage(context, actionFailures, Name!, communication.Stage,
+                        stageConfig.TimeoutBefore, stageConfig.TimeoutAfter);
                 else
-                    stages[communication.Stage] = new Stage(
-                        context,
-                        actionFailures,
-                        Name!,
-                        communication.Stage
-                    );
+                    stages[communication.Stage] = new Stage(context, actionFailures, Name!, communication.Stage);
             }
 
             stages[communication.Stage].AddCommunication(communication);
@@ -644,12 +569,7 @@ public partial class SessionBuilder
         return stages;
     }
 
-    private static T[]? UpdateByName<T>(
-        T[]? values,
-        string name,
-        T replacement,
-        Func<T, string?> nameSelector
-    )
+    private static T[]? UpdateByName<T>(T[]? values, string name, T replacement, Func<T, string?> nameSelector)
     {
         if (values == null)
         {
@@ -686,3 +606,4 @@ public partial class SessionBuilder
         return values.Where((_, i) => i != index).ToArray();
     }
 }
+

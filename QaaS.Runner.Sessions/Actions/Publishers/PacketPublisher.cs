@@ -4,8 +4,8 @@ using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.Protocols.Protocols.Packet;
 using QaaS.Framework.SDK.ContextObjects;
-using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.SDK.Session.DataObjects;
+using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.Actions.Publishers.Builders;
 using QaaS.Runner.Sessions.Extensions;
@@ -20,9 +20,15 @@ internal sealed class PacketPublisher : BasePublisher
     private readonly int _size;
     private readonly long? _maxBytes;
     private long _sent;
-    internal PacketStartup? Startup { get; set; }
+    private readonly PacketCommunication _packets;
+    private PacketStartup? Startup => _packets.Startup;
 
-    internal PacketPublisher(PublisherBuilder builder, IChunkSender sender, ILogger logger)
+    internal PacketPublisher(
+        PublisherBuilder builder,
+        (ISender? Sender, IChunkSender? ChunkSender) protocol,
+        IList<ActionFailure> buildFailures,
+        ILogger logger
+    )
         : base(
             builder.Name!,
             builder.Stage,
@@ -39,16 +45,21 @@ internal sealed class PacketPublisher : BasePublisher
         )
     {
         _config = builder.Packet!;
-        _sender = sender;
+        if (builder.Parallel?.Parallelism > 1)
+            throw new InvalidOperationException(
+                "Packet publishing requires sequential chunk sends."
+            );
+        if (builder.Serialize != null || protocol.Sender != null || protocol.ChunkSender == null)
+            throw new InvalidOperationException(
+                "Packet requires a raw chunk sender without Serialize."
+            );
+        _sender = protocol.ChunkSender;
         _size = builder.Chunk?.ChunkSize is > 0
             ? builder.Chunk.ChunkSize.Value
             : throw new ArgumentException("Packet publishing requires a positive Chunk.ChunkSize.");
         _maxBytes = builder.Chunk.MaxBytes;
-        RunningCommunicationData = new RunningCommunicationData<object>
-        {
-            Name = Name,
-            SerializationType = null,
-        };
+        _packets = new PacketCommunication(Name, _config.CommandTimeoutSeconds, buildFailures);
+        RunningCommunicationData = _packets;
     }
 
     internal override void ExportRunningCommunicationData(
@@ -61,6 +72,7 @@ internal sealed class PacketPublisher : BasePublisher
             context.ExecutionData.DataSources
         );
         base.ExportRunningCommunicationData(context, sessionName);
+        PacketCommunication.Pair(context.GetRunningSession(sessionName));
     }
 
     protected override SerializationType? GetCommunicationSerializationType() => null;
@@ -69,6 +81,7 @@ internal sealed class PacketPublisher : BasePublisher
     {
         try
         {
+            _packets.EnsureActionsBuilt();
             Startup?.Token.ThrowIfCancellationRequested();
             return ConnectedProtocolExecution.Run(_sender, () => base.Act(), Logger);
         }

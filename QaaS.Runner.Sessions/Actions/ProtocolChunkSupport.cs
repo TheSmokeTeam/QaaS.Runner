@@ -3,13 +3,13 @@ using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
 using QaaS.Framework.Protocols.ConfigurationObjects.MongoDb;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Redis;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sftp;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 
 namespace QaaS.Runner.Sessions.Actions;
 
@@ -52,8 +52,8 @@ internal static class ProtocolChunkSupport
             [typeof(OracleSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "OracleSqlTable"),
             [typeof(MsSqlSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "MsSqlTable"),
             [typeof(RedisSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "Redis"),
-            [typeof(PostgreSqlSenderConfig)] = (ProtocolChunkMode.SingleOrChunk, "PostgreSqlTable"),
-            [typeof(PacketSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet")
+            [typeof(PacketSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet"),
+            [typeof(PostgreSqlSenderConfig)] = (ProtocolChunkMode.SingleOrChunk, "PostgreSqlTable")
         };
 
     private static readonly IReadOnlyDictionary<Type, (ProtocolChunkMode Mode, string PropertyName)> ReaderModes =
@@ -68,8 +68,8 @@ internal static class ProtocolChunkSupport
             [typeof(MsSqlReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "MsSqlTable"),
             [typeof(TrinoReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "TrinoSqlTable"),
             [typeof(ElasticReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "ElasticIndices"),
-            [typeof(S3BucketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "S3Bucket"),
-            [typeof(PacketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet")
+            [typeof(PacketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet"),
+            [typeof(S3BucketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "S3Bucket")
         };
 
     /// <summary>

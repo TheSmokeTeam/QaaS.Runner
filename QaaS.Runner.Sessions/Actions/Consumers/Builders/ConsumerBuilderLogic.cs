@@ -199,8 +199,8 @@ public partial class ConsumerBuilder
         MsSqlTable = null;
         TrinoSqlTable = null;
         ElasticIndices = null;
-        S3Bucket = null;
         Packet = null;
+        S3Bucket = null;
         return this;
     }
 
@@ -243,11 +243,11 @@ public partial class ConsumerBuilder
             case MsSqlReaderConfig mssqlReaderConfig:
                 MsSqlTable = mssqlReaderConfig;
                 break;
-            case ElasticReaderConfig elasticReaderConfig:
-                ElasticIndices = elasticReaderConfig;
-                break;
             case PacketReaderConfig packetReaderConfig:
                 Packet = packetReaderConfig;
+                break;
+            case ElasticReaderConfig elasticReaderConfig:
+                ElasticIndices = elasticReaderConfig;
                 break;
         }
 
@@ -284,8 +284,6 @@ public partial class ConsumerBuilder
         IReaderConfig? type = null;
         try
         {
-            if (IsPacketConsumer && TimeoutMs is null or <= 0)
-                throw new InvalidOperationException("Packet requires a positive TimeoutMs.");
             var policies = PolicyBuilder.BuildPolicies(Policies);
             var serializationType = Deserialize?.Deserializer;
             var deserializerSpecificType = Deserialize?.SpecificType?.GetConfiguredType();
@@ -304,8 +302,8 @@ public partial class ConsumerBuilder
                 MsSqlTable,
                 TrinoSqlTable,
                 ElasticIndices,
-                S3Bucket,
                 Packet,
+                S3Bucket,
             };
             if (allTypes.Count(config => config != null) > 1)
             {
@@ -319,7 +317,8 @@ public partial class ConsumerBuilder
                 );
             }
 
-            type = allTypes.FirstOrDefault(configuredType => configuredType != null)
+            type =
+                allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in consumer {Name}"
                 );
@@ -339,18 +338,16 @@ public partial class ConsumerBuilder
                 DataFilter,
                 timeZoneId
             );
-            var (reader, chunkReader) = context
-                .GetSessionActionOverrides()
-                ?.Consumer?.Invoke(overrideRequest)
+            var (reader, chunkReader) =
+                context.GetSessionActionOverrides()?.Consumer?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateReader(
                     type,
                     context.Logger,
                     DataFilter,
                     timeZoneId
                 );
-            var consumerTypeName = reader?.GetType().Name
-                ?? chunkReader?.GetType().Name
-                ?? "Unknown";
+            var consumerTypeName =
+                reader?.GetType().Name ?? chunkReader?.GetType().Name ?? "Unknown";
 
             context.Logger.LogDebugWithMetaData(
                 "Started building Consumer of type {type}",
@@ -359,21 +356,7 @@ public partial class ConsumerBuilder
             );
 
             if (type is PacketReaderConfig)
-            {
-                if (Deserialize != null || reader != null || chunkReader == null)
-                    throw new InvalidOperationException(
-                        "Packet requires a raw chunk reader without Deserialize."
-                    );
-                return new PacketConsumer(
-                    Name!,
-                    chunkReader,
-                    timeout,
-                    Stage,
-                    policies,
-                    DataFilter,
-                    context.Logger
-                );
-            }
+                return new PacketConsumer(this, (reader, chunkReader), timeout, policies, actionFailures, context.Logger);
 
             return reader != null
                     ? new Consumer(
@@ -409,7 +392,7 @@ public partial class ConsumerBuilder
                 e,
                 sessionName,
                 context.Logger,
-                nameof(Consumer),
+                Packet == null ? nameof(Consumer) : nameof(PacketConsumer),
                 Name!,
                 type?.GetType().Name
             );
@@ -438,8 +421,8 @@ public partial class ConsumerBuilder
             return TrinoSqlTable;
         if (ElasticIndices != null)
             return ElasticIndices;
-        if (S3Bucket != null)
-            return S3Bucket;
-        return Packet;
+        if (Packet != null)
+            return Packet;
+        return S3Bucket;
     }
 }

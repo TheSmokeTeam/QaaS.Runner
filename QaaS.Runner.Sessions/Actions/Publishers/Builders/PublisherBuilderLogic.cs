@@ -393,9 +393,9 @@ public partial class PublisherBuilder
         PostgreSqlTable = null;
         MsSqlTable = null;
         ElasticIndex = null;
+        Packet = null;
         MongoDbCollection = null;
         Redis = null;
-        Packet = null;
         return this;
     }
 
@@ -441,11 +441,11 @@ public partial class PublisherBuilder
             case MongoDbCollectionSenderConfig mongoDbCollectionSenderConfig:
                 MongoDbCollection = mongoDbCollectionSenderConfig;
                 break;
-            case RedisSenderConfig redisSenderConfig:
-                Redis = redisSenderConfig;
-                break;
             case PacketSenderConfig packetSenderConfig:
                 Packet = packetSenderConfig;
+                break;
+            case RedisSenderConfig redisSenderConfig:
+                Redis = redisSenderConfig;
                 break;
         }
 
@@ -496,8 +496,8 @@ public partial class PublisherBuilder
                 ElasticIndex,
                 Redis,
                 S3Bucket,
-                MongoDbCollection,
                 Packet,
+                MongoDbCollection,
             };
             if (allTypes.Count(config => config != null) > 1)
             {
@@ -511,19 +511,13 @@ public partial class PublisherBuilder
                 );
             }
 
-            type = allTypes.FirstOrDefault(configuredType => configuredType != null)
+            type =
+                allTypes.FirstOrDefault(configuredType => configuredType != null)
                 ?? throw new InvalidOperationException(
                     $"Missing supported type in publisher {Name}"
                 );
             var senderChunkMode = ProtocolChunkSupport.ResolveSenderMode(type);
             var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(type);
-            if (type is PacketSenderConfig && HasParallelWorkers)
-            {
-                throw new InvalidOperationException(
-                    "Packet publishing requires sequential chunk sends; omit Parallel or set Parallelism to 1."
-                );
-            }
-
             if (Chunk == null && senderChunkMode == ProtocolChunkMode.ChunkOnly)
             {
                 throw new InvalidOperationException(
@@ -546,9 +540,8 @@ public partial class PublisherBuilder
                 DataFilter,
                 timeZoneId
             );
-            var (sender, chunkSender) = context
-                .GetSessionActionOverrides()
-                ?.Publisher?.Invoke(overrideRequest)
+            var (sender, chunkSender) =
+                context.GetSessionActionOverrides()?.Publisher?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateSender(
                     Chunk != null,
                     type,
@@ -556,9 +549,8 @@ public partial class PublisherBuilder
                     DataFilter,
                     timeZoneId
                 );
-            var publisherTypeName = sender?.GetType().Name
-                ?? chunkSender?.GetType().Name
-                ?? "Unknown";
+            var publisherTypeName =
+                sender?.GetType().Name ?? chunkSender?.GetType().Name ?? "Unknown";
 
             context.Logger.LogDebugWithMetaData(
                 "Started building Publisher of type {type}",
@@ -567,13 +559,7 @@ public partial class PublisherBuilder
             );
 
             if (type is PacketSenderConfig)
-            {
-                if (Serialize != null || sender != null || chunkSender == null)
-                    throw new InvalidOperationException(
-                        "Packet requires a raw chunk sender without Serialize."
-                    );
-                return new PacketPublisher(this, chunkSender, context.Logger);
-            }
+                return new PacketPublisher(this, (sender, chunkSender), actionFailures, context.Logger);
 
             return sender != null
                     ? new Publisher(
@@ -617,7 +603,7 @@ public partial class PublisherBuilder
                 e,
                 sessionName,
                 context.Logger,
-                nameof(Publisher),
+                Packet == null ? nameof(Publisher) : nameof(PacketPublisher),
                 Name!,
                 type?.GetType().Name
             );
@@ -648,8 +634,8 @@ public partial class PublisherBuilder
             return Redis;
         if (S3Bucket != null)
             return S3Bucket;
-        if (MongoDbCollection != null)
-            return MongoDbCollection;
-        return Packet;
+        if (Packet != null)
+            return Packet;
+        return MongoDbCollection;
     }
 }

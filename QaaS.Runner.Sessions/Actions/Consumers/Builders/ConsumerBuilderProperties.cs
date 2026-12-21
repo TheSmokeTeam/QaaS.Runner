@@ -1,12 +1,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using QaaS.Framework.Configurations.CustomValidationAttributes;
 using QaaS.Framework.Infrastructure;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
@@ -25,20 +23,13 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("The name of the consumer")]
     public string? Name { get; internal set; }
 
-    private bool IsPacketConsumer => Packet != null;
-
     [Required]
-    [RangeIfAny(nameof(IsPacketConsumer), [true], [1], [int.MaxValue])]
-    [Description(
-        "The consumption timeout in milliseconds"
-            + " (timeout is the time since last message was read by the consumer)"
-    )]
+    [Description("The consumption timeout in milliseconds" +
+                 " (timeout is the time since last message was read by the consumer)")]
     public int? TimeoutMs { get; internal set; }
 
-    [Description(
-        "The initial consumption timeout in milliseconds"
-            + " (timeout is the time before any message has been read by the consumer)"
-    )]
+    [Description("The initial consumption timeout in milliseconds" +
+                 " (timeout is the time before any message has been read by the consumer)")]
     public int? InitialTimeoutMs { get; internal set; }
 
     [Description("How to filter the properties of each returned consumed data")]
@@ -81,12 +72,6 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("Consumes messages from IbmMq queue")]
     public IbmMqReaderConfig? IbmMqQueue { get; internal set; }
 
-    /// <summary>Packet capture configuration for the remote bench consumer.</summary>
-    /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
-    [Description("Captures raw packets from a remote bench NIC over SSH")]
-    public PacketReaderConfig? Packet { get; internal set; }
-
-    [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Packet)], false)]
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]
     public DeserializeConfig? Deserialize { get; internal set; }
