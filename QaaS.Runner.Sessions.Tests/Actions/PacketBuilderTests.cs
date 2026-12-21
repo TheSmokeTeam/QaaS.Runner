@@ -93,7 +93,6 @@ public class PacketBuilderTests
                     Host = "bench",
                     Username = "qaas",
                     PrivateKeyPath = "key",
-                    HostKeySha256 = "SHA256:" + new string('a', 43),
                     TransmitInterface = "eth0",
                     ReplayRatePacketsPerSecond = 10,
                 }
@@ -109,7 +108,6 @@ public class PacketBuilderTests
                     Host = "bench",
                     Username = "qaas",
                     PrivateKeyPath = "key",
-                    HostKeySha256 = "SHA256:" + new string('a', 43),
                     CaptureInterface = "eth1",
                     CapturePacketCount = 1,
                 }
