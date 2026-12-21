@@ -1,15 +1,16 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using QaaS.Framework.Configurations.CustomValidationAttributes;
 using QaaS.Framework.Infrastructure;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.ConfigurationObjects;
@@ -24,13 +25,20 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("The name of the consumer")]
     public string? Name { get; internal set; }
 
+    private bool IsPacketConsumer => Packet != null;
+
     [Required]
-    [Description("The consumption timeout in milliseconds" +
-                 " (timeout is the time since last message was read by the consumer)")]
+    [RangeIfAny(nameof(IsPacketConsumer), [true], [1], [int.MaxValue])]
+    [Description(
+        "The consumption timeout in milliseconds"
+            + " (timeout is the time since last message was read by the consumer)"
+    )]
     public int? TimeoutMs { get; internal set; }
 
-    [Description("The initial consumption timeout in milliseconds" +
-                 " (timeout is the time before any message has been read by the consumer)")]
+    [Description(
+        "The initial consumption timeout in milliseconds"
+            + " (timeout is the time before any message has been read by the consumer)"
+    )]
     public int? InitialTimeoutMs { get; internal set; }
 
     [Description("How to filter the properties of each returned consumed data")]
@@ -78,6 +86,7 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [Description("Captures raw packets from a remote bench NIC over SSH")]
     public PacketReaderConfig? Packet { get; internal set; }
 
+    [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Packet)], false)]
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]
     public DeserializeConfig? Deserialize { get; internal set; }

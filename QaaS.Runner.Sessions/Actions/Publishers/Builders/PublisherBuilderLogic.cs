@@ -517,7 +517,7 @@ public partial class PublisherBuilder
                 );
             var senderChunkMode = ProtocolChunkSupport.ResolveSenderMode(type);
             var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(type);
-            if (type is PacketSenderConfig && Parallel?.Parallelism is > 1)
+            if (type is PacketSenderConfig && HasParallelWorkers)
             {
                 throw new InvalidOperationException(
                     "Packet publishing requires sequential chunk sends; omit Parallel or set Parallelism to 1."

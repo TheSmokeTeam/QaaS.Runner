@@ -284,8 +284,8 @@ public partial class ConsumerBuilder
         IReaderConfig? type = null;
         try
         {
-            if (ValidatePacket() is { } error)
-                throw new InvalidOperationException(error.ErrorMessage);
+            if (IsPacketConsumer && TimeoutMs is null or <= 0)
+                throw new InvalidOperationException("Packet requires a positive TimeoutMs.");
             var policies = PolicyBuilder.BuildPolicies(Policies);
             var serializationType = Deserialize?.Deserializer;
             var deserializerSpecificType = Deserialize?.SpecificType?.GetConfiguredType();
@@ -360,7 +360,7 @@ public partial class ConsumerBuilder
 
             if (type is PacketReaderConfig)
             {
-                if (reader != null || chunkReader == null)
+                if (Deserialize != null || reader != null || chunkReader == null)
                     throw new InvalidOperationException(
                         "Packet requires a raw chunk reader without Deserialize."
                     );

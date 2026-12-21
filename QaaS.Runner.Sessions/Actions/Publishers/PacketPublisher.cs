@@ -98,24 +98,7 @@ internal sealed class PacketPublisher : BasePublisher
         foreach (var chunk in ByteBoundedChunks.Create(source, size, _maxBytes))
         {
             hadFrames = true;
-            var token = Startup?.Token ?? CancellationToken.None;
-            token.ThrowIfCancellationRequested();
-            var frames = chunk.Select(item => item.Serialized);
-            IReadOnlyList<DetailedData<object>> sent;
-            if (transport != null)
-                sent = transport.SendChunk(
-                    frames,
-                    Startup == null ? null : Startup.WaitForCapture,
-                    token
-                );
-            else
-            {
-                // Custom in-process chunk senders have no separate file staging step.
-                if (_sent == 0)
-                    Startup?.WaitForCapture();
-                sent = _sender.SendChunk(frames).ToArray();
-            }
-
+            var sent = Send(chunk.Select(item => item.Serialized));
             if (
                 sent.Count > chunk.Length
                 || (sent.Count < chunk.Length && transport?.ReplayComplete != true)
@@ -136,6 +119,24 @@ internal sealed class PacketPublisher : BasePublisher
         if (_sent == 0)
             Startup?.NoFrames();
         return hadFrames;
+    }
+
+    private IReadOnlyList<DetailedData<object>> Send(IEnumerable<Data<object>> frames)
+    {
+        var token = Startup?.Token ?? CancellationToken.None;
+        token.ThrowIfCancellationRequested();
+
+        if (_sender is PacketSenderProtocol transport)
+            return transport.SendChunk(
+                frames,
+                Startup == null ? null : Startup.WaitForCapture,
+                token
+            );
+
+        // An in-process sender has no upload step, so wait immediately before its first send.
+        if (_sent == 0)
+            Startup?.WaitForCapture();
+        return _sender.SendChunk(frames).ToArray();
     }
 
     public override void Dispose()

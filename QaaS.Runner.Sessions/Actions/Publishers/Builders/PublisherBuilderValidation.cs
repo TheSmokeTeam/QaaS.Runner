@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Runner.Sessions.Actions;
 
 namespace QaaS.Runner.Sessions.Actions.Publishers.Builders;
@@ -23,38 +22,10 @@ public partial class PublisherBuilder : IValidatableObject
             return [];
         }
 
-        if (Packet != null && Serialize != null)
-            return
-            [
-                new ValidationResult(
-                    "Packet carries raw frame bytes. Omit Serialize.",
-                    [nameof(Serialize)]
-                ),
-            ];
-        if (Packet != null && Chunk != null && Chunk.ChunkSize is null or <= 0)
-            return
-            [
-                new ValidationResult(
-                    "Packet requires a positive Chunk.ChunkSize.",
-                    [nameof(Chunk)]
-                ),
-            ];
-
         var chunkMode = ProtocolChunkSupport.ResolveSenderMode(configuredProtocol);
         var propertyName = ProtocolChunkSupport.GetSenderConfigurationPropertyName(
             configuredProtocol
         );
-        if (configuredProtocol is PacketSenderConfig && Parallel?.Parallelism is > 1)
-        {
-            return
-            [
-                new ValidationResult(
-                    "Packet publishing requires sequential chunk sends; omit Parallel or set Parallelism to 1.",
-                    [nameof(Parallel)]
-                ),
-            ];
-        }
-
         if (Chunk == null && chunkMode == ProtocolChunkMode.ChunkOnly)
         {
             return
