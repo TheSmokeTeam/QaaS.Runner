@@ -98,7 +98,7 @@ internal sealed class PacketPublisher : BasePublisher
         if (transport?.ReplayComplete == true)
             return false;
         var source = IterableSerializableSaveIterator.IterateWithOriginal();
-        var limit = _config.GetReplayLimit();
+        var limit = PacketSenderProtocol.GetReplayLimit(_config);
         if (limit is { } max && max - _sent < int.MaxValue)
             source = source.Take((int)(max - _sent));
 
