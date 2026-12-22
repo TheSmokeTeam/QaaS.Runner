@@ -42,7 +42,7 @@ public class PacketActionTests
             .WithTimeoutAfter(0)
             .AddStage(new StageConfig(0, 0, 0));
 
-    private static PublisherBuilder Publisher(int count = 5) =>
+    private static PublisherBuilder Publisher(int count = 5, int burstPauseMs = 1) =>
         new PublisherBuilder()
             .Named("tx")
             .AtStage(0)
@@ -53,7 +53,7 @@ public class PacketActionTests
                 {
                     ReplayRatePacketsPerSecond = 50,
                     ReplayPacketCount = count,
-                    BurstPauseMs = 1,
+                    BurstPauseMs = burstPauseMs,
                     CommandTimeoutSeconds = 2,
                 }
             );
@@ -82,7 +82,12 @@ public class PacketActionTests
                 )
             )
             .Returns(Enumerable.Range(0, 7).Select(i => (Data<object>)Frame(i)));
-        var data = new DataSource { Name = "frames", Generator = generator.Object };
+        var data = new DataSource
+        {
+            Name = "frames",
+            Generator = generator.Object,
+            Lazy = true,
+        };
         _context = CreationalFunctions.CreateContext("test", [data]);
         _sender
             .Setup(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()))
@@ -111,11 +116,12 @@ public class PacketActionTests
         );
     }
 
-    [Test]
-    public void PublisherAlone_TrimsBeforeChunkingAndKeepsOrder()
+    [TestCase(0)]
+    [TestCase(1)]
+    public void PublisherAlone_TrimsBeforeChunkingAndKeepsOrder(int burstPauseMs)
     {
         var result = Session()
-            .AddPublisher(Publisher())
+            .AddPublisher(Publisher(burstPauseMs: burstPauseMs))
             .Build(_context, [])
             .Run(_context.ExecutionData)!;
         Assert.That(result.SessionFailures, Is.Empty);

@@ -102,13 +102,8 @@ internal sealed class PacketPublisher : BasePublisher
         if (limit is { } max && max - _sent < int.MaxValue)
             source = source.Take((int)(max - _sent));
 
-        // One continuous replay avoids restarting tcpreplay between batches that have no pause or policy.
-        var size =
-            _config.BurstPauseMs == 0 && Policies == null && _maxBytes == null
-                ? int.MaxValue
-                : _size;
         var hadFrames = false;
-        foreach (var chunk in ByteBoundedChunks.Create(source, size, _maxBytes))
+        foreach (var chunk in ByteBoundedChunks.Create(source, _size, _maxBytes))
         {
             hadFrames = true;
             var sent = Send(chunk.Select(item => item.Serialized));
