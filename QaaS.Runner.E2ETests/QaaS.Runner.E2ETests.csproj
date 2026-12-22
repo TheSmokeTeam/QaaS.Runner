@@ -10,7 +10,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="QaaS.Common.Generators" Version="3.6.0-pcap.1" />
+        <PackageReference Include="QaaS.Common.Generators" Version="3.6.0-beta.1" />
         <ProjectReference Include="..\QaaS.Runner\QaaS.Runner.csproj"/>
         <ProjectReference Include="..\QaaS.Runner.Assertions\QaaS.Runner.Assertions.csproj" />
         <ProjectReference Include="..\QaaS.Runner.Sessions\QaaS.Runner.Sessions.csproj" />
