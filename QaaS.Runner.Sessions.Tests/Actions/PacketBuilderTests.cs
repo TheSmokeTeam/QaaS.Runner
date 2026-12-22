@@ -45,19 +45,17 @@ public class PacketBuilderTests
         Assert.That(Errors(publisher), Has.Some.Contains(nameof(publisher.Chunk)));
     }
 
-    [TestCase(1, 1, true)]
-    [TestCase(1, 2, false)]
-    [TestCase(0, 1, false)]
-    [TestCase(-1, 1, false)]
-    public void Publisher_RequiresSequentialPositiveChunks(int size, int workers, bool valid)
+    [TestCase(1, 1, null)]
+    [TestCase(1, 2, "sequential chunk sends")]
+    [TestCase(null, 1, "positive Chunk.ChunkSize")]
+    [TestCase(0, 1, "positive Chunk.ChunkSize")]
+    [TestCase(-1, 1, "positive Chunk.ChunkSize")]
+    public void Publisher_RequiresSequentialPositiveChunks(int? size, int workers, string? error)
     {
         var publisher = Publisher()
             .WithChunks(new Chunks { ChunkSize = size })
             .WithParallelism(workers);
-        Assert.That(
-            Errors(publisher),
-            valid ? Is.Empty : Has.Some.Contains(nameof(publisher.Packet))
-        );
+        Assert.That(Errors(publisher), error == null ? Is.Empty : Has.Some.Contains(error));
     }
 
     [Test]

@@ -85,7 +85,7 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
 
     /// <summary>Packet replay configuration for the bench publisher.</summary>
     /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
-    [NullIfAny([nameof(HasParallelWorkers), nameof(InvalidChunkSize)], true, true)]
+    [PacketActionSettings]
     [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Serialize)], false)]
     [Description("Replays raw packets through a bench NIC over SSH")]
     public PacketSenderConfig? Packet { get; internal set; }
@@ -93,7 +93,4 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     [Description("The serializer to use to serialize the data to publish")]
     [DefaultValue(null)]
     public SerializeConfig? Serialize { get; internal set; }
-
-    private bool HasParallelWorkers => Parallel?.Parallelism > 1;
-    private bool InvalidChunkSize => Chunk != null && Chunk.ChunkSize is null or <= 0;
 }

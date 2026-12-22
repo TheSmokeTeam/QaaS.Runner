@@ -260,16 +260,30 @@ public class PacketActionTests
         Assert.That(_events, Is.EqualTo(new[] { "ready" }));
     }
 
-    [Test]
-    public void Paired_InvalidPublisherCannotStartStandaloneCapture()
+    [TestCase(3, 2, "sequential chunk sends")]
+    [TestCase(null, 1, "positive Chunk.ChunkSize")]
+    [TestCase(0, 1, "positive Chunk.ChunkSize")]
+    [TestCase(-1, 1, "positive Chunk.ChunkSize")]
+    public void Paired_InvalidPublisherCannotStartStandaloneCapture(
+        int? chunkSize,
+        int workers,
+        string error
+    )
     {
         var result = Session()
-            .AddPublisher(Publisher().WithParallelism(2))
+            .AddPublisher(
+                Publisher()
+                    .WithChunks(new Chunks { ChunkSize = chunkSize })
+                    .WithParallelism(workers)
+            )
             .AddConsumer(Consumer())
             .Build(_context, [])
             .Run(_context.ExecutionData)!;
 
-        Assert.That(result.SessionFailures, Is.Not.Empty);
+        Assert.That(
+            result.SessionFailures.Select(failure => failure.Reason.Message),
+            Has.Some.Contains(error)
+        );
         _reader.Verify(r => r.Connect(), Times.Never);
         _sender.Verify(s => s.Connect(), Times.Never);
     }

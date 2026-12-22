@@ -76,7 +76,7 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
 
     /// <summary>Packet capture configuration for the bench consumer.</summary>
     /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
-    [NullIfAny(nameof(InvalidTimeoutMs), true)]
+    [PacketActionSettings]
     [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Deserialize)], false)]
     [Description("Captures raw packets from a bench NIC over SSH")]
     public PacketReaderConfig? Packet { get; internal set; }
@@ -84,6 +84,4 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]
     public DeserializeConfig? Deserialize { get; internal set; }
-
-    private bool InvalidTimeoutMs => TimeoutMs is null or <= 0;
 }
