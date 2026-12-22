@@ -25,6 +25,9 @@
 
     <ItemGroup>
         <None Update="TestData\**" CopyToOutputDirectory="Always"/>
+        <None Include="..\QaaS.Runner.E2ETests\Cases\Packet\frames\*.pcap"
+              Link="TestData\Packet\%(Filename)%(Extension)"
+              CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 
     <ItemGroup>

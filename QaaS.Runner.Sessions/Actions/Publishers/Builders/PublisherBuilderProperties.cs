@@ -90,10 +90,6 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     [Description("Replays raw packets through a bench NIC over SSH")]
     public PacketSenderConfig? Packet { get; internal set; }
 
-    [NullIfAny(nameof(Packet), [null]), MinLength(1), RegularExpression(@"(?s).*\S.*"), DefaultValue(null)]
-    [Description("Optional name of the Packet consumer in this session that must be ready before the first replay")]
-    public string? WaitForPacketCapture { get; internal set; }
-
     [Description("The serializer to use to serialize the data to publish")]
     [DefaultValue(null)]
     public SerializeConfig? Serialize { get; internal set; }

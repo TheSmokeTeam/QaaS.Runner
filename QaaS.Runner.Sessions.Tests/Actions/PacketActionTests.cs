@@ -26,7 +26,6 @@ public class PacketActionTests
     private readonly Mock<IChunkReader> _reader = new();
     private readonly ConcurrentQueue<string> _events = new();
     private InternalContext _context = null!;
-    private Action<int>? _onSend;
 
     private static DetailedData<object> Frame(int i) =>
         new()
@@ -72,7 +71,6 @@ public class PacketActionTests
     public void Setup()
     {
         _events.Clear();
-        _onSend = null;
         _reader.Reset();
         _sender.Reset();
         var generator = new Mock<IGenerator>();
@@ -104,7 +102,6 @@ public class PacketActionTests
                         })
                         .ToArray();
                     _events.Enqueue("send" + frames.Length);
-                    _onSend?.Invoke(frames.Length);
                     return frames;
                 }
             );
@@ -297,31 +294,6 @@ public class PacketActionTests
     }
 
     [Test]
-    public void ExplicitCaptureReadiness_ConfirmsCaptureBeforeReplay()
-    {
-        using var sent = new ManualResetEventSlim();
-        _onSend = size =>
-        {
-            if (size == 2)
-                sent.Set();
-        };
-        _reader
-            .Setup(r => r.ReadChunk(TimeSpan.FromSeconds(3)))
-            .Returns(() =>
-            {
-                Assert.That(sent.Wait(TimeSpan.FromSeconds(5)), Is.True);
-                return new[] { Frame(0), Frame(1) };
-            });
-        var result = Session()
-            .AddPublisher(Publisher().WithPacketCaptureReadiness("rx"))
-            .AddConsumer(Consumer())
-            .Build(_context, [])
-            .Run(_context.ExecutionData)!;
-        Assert.That(result.SessionFailures, Is.Empty);
-        Assert.That(_events, Is.EqualTo(new[] { "ready", "send3", "send2" }));
-    }
-
-    [Test]
     public void SameSession_PublisherConnectionFailureDoesNotPreventCapture()
     {
         _sender.Setup(s => s.Connect()).Throws(new IOException("unreachable"));
@@ -346,61 +318,5 @@ public class PacketActionTests
             .Run(_context.ExecutionData)!;
         Assert.That(result.SessionFailures, Is.Not.Empty);
         _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Exactly(2));
-    }
-
-    [TestCase(null)]
-    [TestCase(0)]
-    [TestCase(-1)]
-    public void ExplicitCaptureReadiness_InvalidConsumerCannotFallBackToStandaloneReplay(
-        int? timeoutMs
-    )
-    {
-        var broken = new ConsumerBuilder()
-            .Named("bad")
-            .Configure(new PacketReaderConfig { CapturePacketCount = 1 });
-        if (timeoutMs.HasValue)
-            broken.WithTimeout(timeoutMs.Value);
-        var result = Session()
-            .AddPublisher(Publisher().WithPacketCaptureReadiness("bad"))
-            .AddConsumer(broken)
-            .Build(_context, [])
-            .Run(_context.ExecutionData)!;
-        Assert.That(result.SessionFailures, Is.Not.Empty);
-        _reader.Verify(r => r.Connect(), Times.Never);
-        _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Never);
-    }
-
-    [Test]
-    public void ExplicitCaptureReadiness_FailedCapturePreventsReplay()
-    {
-        _reader.Setup(r => r.Connect()).Throws(new IOException("invalid BPF"));
-        var result = Session()
-            .AddPublisher(Publisher().WithPacketCaptureReadiness("rx"))
-            .AddConsumer(Consumer())
-            .Build(_context, [])
-            .Run(_context.ExecutionData)!;
-
-        Assert.That(
-            result.SessionFailures.Select(failure => failure.Reason.Message),
-            Has.Some.Contains("Packet capture 'rx' stopped before replay")
-        );
-        _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Never);
-    }
-
-    [Test]
-    public void ExplicitCaptureReadiness_DoesNotUseAnUnrelatedCapture()
-    {
-        var result = Session()
-            .AddPublisher(Publisher().WithPacketCaptureReadiness("missing"))
-            .AddConsumer(Consumer())
-            .Build(_context, [])
-            .Run(_context.ExecutionData)!;
-
-        Assert.That(
-            result.SessionFailures.Select(failure => failure.Reason.Message),
-            Has.Some.Contains("Packet capture 'missing'")
-        );
-        _reader.Verify(r => r.Connect(), Times.Once);
-        _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Never);
     }
 }

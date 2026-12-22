@@ -24,9 +24,7 @@ Sessions:
   - Name: PacketLoopback
     Publishers:
       - Name: Replay
-        Stage: 0
         DataSourceNames: [Frames]
-        WaitForPacketCapture: Capture
         Chunk:
           ChunkSize: 2
         Packet:
@@ -38,7 +36,6 @@ Sessions:
           ReplayDurationSeconds: 10
     Consumers:
       - Name: Capture
-        Stage: 0
         TimeoutMs: 15000
         Packet:
           <<: *bench

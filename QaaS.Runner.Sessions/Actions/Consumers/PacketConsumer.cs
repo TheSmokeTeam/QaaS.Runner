@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.Protocols;
-using QaaS.Framework.Protocols.Protocols.Packet;
+using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.Actions.Consumers.Builders;
 using QaaS.Runner.Sessions.Extensions;
@@ -12,7 +12,6 @@ namespace QaaS.Runner.Sessions.Actions.Consumers;
 internal sealed class PacketConsumer : BaseConsumer
 {
     private readonly IChunkReader _reader;
-    private readonly PacketCaptureData _capture;
 
     internal PacketConsumer(
         ConsumerBuilder builder,
@@ -40,32 +39,13 @@ internal sealed class PacketConsumer : BaseConsumer
                 "Packet requires a raw chunk reader without Deserialize."
             );
         _reader = protocol.ChunkReader;
-        _capture = new PacketCaptureData(() =>
-            _reader is not PacketReaderProtocol reader || reader.IsCapturing
-        )
-        {
-            Name = Name,
-        };
-        RunningCommunicationData = _capture;
+        RunningCommunicationData = new RunningCommunicationData<object> { Name = Name };
     }
 
-    internal override InternalCommunicationData<object> Act()
-    {
-        try
-        {
-            return ConnectedProtocolExecution.Run(_reader, () => base.Act(), Logger);
-        }
-        finally
-        {
-            _capture.MarkStopped();
-        }
-    }
+    internal override InternalCommunicationData<object> Act() =>
+        ConnectedProtocolExecution.Run(_reader, () => base.Act(), Logger);
 
-    protected override bool InitialConsume(InternalCommunicationData<object> actData)
-    {
-        _capture.MarkReady();
-        return true;
-    }
+    protected override bool InitialConsume(InternalCommunicationData<object> actData) => true;
 
     protected override void Consume(InternalCommunicationData<object> actData)
     {

@@ -19,14 +19,11 @@ internal sealed class PacketPublisher : BasePublisher
     private readonly IChunkSender _sender;
     private readonly int _size;
     private readonly long? _maxBytes;
-    private readonly Action<InternalContext, string>? _readinessCheck;
-    private System.Action? _beforeFirstReplay;
     private long _sent;
 
     internal PacketPublisher(
         PublisherBuilder builder,
         (ISender? Sender, IChunkSender? ChunkSender) protocol,
-        Action<InternalContext, string>? readinessCheck,
         ILogger logger
     )
         : base(
@@ -58,7 +55,6 @@ internal sealed class PacketPublisher : BasePublisher
             ? builder.Chunk.ChunkSize.Value
             : throw new ArgumentException("Packet publishing requires a positive Chunk.ChunkSize.");
         _maxBytes = builder.Chunk.MaxBytes;
-        _readinessCheck = readinessCheck;
         RunningCommunicationData = new RunningCommunicationData<object> { Name = Name };
     }
 
@@ -71,8 +67,6 @@ internal sealed class PacketPublisher : BasePublisher
             context.ExecutionData.SessionDatas,
             context.ExecutionData.DataSources
         );
-        if (_readinessCheck is { } check)
-            _beforeFirstReplay = () => check(context, sessionName);
         base.ExportRunningCommunicationData(context, sessionName);
     }
 
@@ -95,7 +89,8 @@ internal sealed class PacketPublisher : BasePublisher
         foreach (var chunk in ByteBoundedChunks.Create(source, _size, _maxBytes))
         {
             hadFrames = true;
-            var sent = Send(chunk.Select(item => item.Serialized));
+            var replayed = _sender.SendChunk(chunk.Select(item => item.Serialized));
+            var sent = replayed as IReadOnlyCollection<DetailedData<object>> ?? replayed.ToArray();
             if (
                 sent.Count > chunk.Length
                 || (sent.Count < chunk.Length && transport?.ReplayComplete != true)
@@ -114,16 +109,5 @@ internal sealed class PacketPublisher : BasePublisher
                 return false;
         }
         return hadFrames;
-    }
-
-    private IReadOnlyList<DetailedData<object>> Send(IEnumerable<Data<object>> frames)
-    {
-        if (_sender is PacketSenderProtocol transport)
-            return transport.SendChunk(frames, _beforeFirstReplay, CancellationToken.None);
-
-        // An in-process sender has no upload step, so wait immediately before its first send.
-        if (_sent == 0)
-            _beforeFirstReplay?.Invoke();
-        return _sender.SendChunk(frames).ToArray();
     }
 }
