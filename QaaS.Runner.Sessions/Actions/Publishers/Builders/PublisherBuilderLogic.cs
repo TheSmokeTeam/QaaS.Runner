@@ -282,6 +282,15 @@ public partial class PublisherBuilder
         return this;
     }
 
+    /// <summary>Requires the named Packet capture to be ready before replay.</summary>
+    /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
+    public PublisherBuilder WithPacketCaptureReadiness(string consumerName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(consumerName);
+        WaitForPacketCapture = consumerName;
+        return this;
+    }
+
     /// <summary>
     /// Adds the supplied policy to the current Runner publisher builder instance.
     /// </summary>
@@ -558,8 +567,16 @@ public partial class PublisherBuilder
                 new object?[] { publisherTypeName }
             );
 
-            if (type is PacketSenderConfig)
-                return new PacketPublisher(this, (sender, chunkSender), actionFailures, context.Logger);
+            if (type is PacketSenderConfig packet)
+                return new PacketPublisher(
+                    this,
+                    (sender, chunkSender),
+                    PacketCaptureData.ReadinessCheck(
+                        WaitForPacketCapture,
+                        TimeSpan.FromSeconds(packet.CommandTimeoutSeconds)
+                    ),
+                    context.Logger
+                );
 
             return sender != null
                     ? new Publisher(

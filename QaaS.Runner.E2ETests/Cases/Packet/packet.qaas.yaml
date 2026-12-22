@@ -26,6 +26,7 @@ Sessions:
       - Name: Replay
         Stage: 0
         DataSourceNames: [Frames]
+        WaitForPacketCapture: Capture
         Chunk:
           ChunkSize: 2
         Packet:

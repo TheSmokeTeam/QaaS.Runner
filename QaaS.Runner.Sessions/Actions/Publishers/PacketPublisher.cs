@@ -4,8 +4,8 @@ using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.Protocols.Protocols.Packet;
 using QaaS.Framework.SDK.ContextObjects;
+using QaaS.Framework.SDK.Session.CommunicationDataObjects;
 using QaaS.Framework.SDK.Session.DataObjects;
-using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.Actions.Publishers.Builders;
 using QaaS.Runner.Sessions.Extensions;
@@ -19,14 +19,14 @@ internal sealed class PacketPublisher : BasePublisher
     private readonly IChunkSender _sender;
     private readonly int _size;
     private readonly long? _maxBytes;
+    private readonly Action<InternalContext, string>? _readinessCheck;
+    private System.Action? _beforeFirstReplay;
     private long _sent;
-    private readonly PacketCommunication _packets;
-    private PacketStartup? Startup => _packets.Startup;
 
     internal PacketPublisher(
         PublisherBuilder builder,
         (ISender? Sender, IChunkSender? ChunkSender) protocol,
-        IList<ActionFailure> buildFailures,
+        Action<InternalContext, string>? readinessCheck,
         ILogger logger
     )
         : base(
@@ -58,8 +58,8 @@ internal sealed class PacketPublisher : BasePublisher
             ? builder.Chunk.ChunkSize.Value
             : throw new ArgumentException("Packet publishing requires a positive Chunk.ChunkSize.");
         _maxBytes = builder.Chunk.MaxBytes;
-        _packets = new PacketCommunication(Name, _config.CommandTimeoutSeconds, buildFailures);
-        RunningCommunicationData = _packets;
+        _readinessCheck = readinessCheck;
+        RunningCommunicationData = new RunningCommunicationData<object> { Name = Name };
     }
 
     internal override void ExportRunningCommunicationData(
@@ -71,26 +71,15 @@ internal sealed class PacketPublisher : BasePublisher
             context.ExecutionData.SessionDatas,
             context.ExecutionData.DataSources
         );
+        if (_readinessCheck is { } check)
+            _beforeFirstReplay = () => check(context, sessionName);
         base.ExportRunningCommunicationData(context, sessionName);
-        PacketCommunication.Pair(context.GetRunningSession(sessionName));
     }
 
     protected override SerializationType? GetCommunicationSerializationType() => null;
 
-    internal override InternalCommunicationData<object> Act()
-    {
-        try
-        {
-            _packets.EnsureActionsBuilt();
-            Startup?.Token.ThrowIfCancellationRequested();
-            return ConnectedProtocolExecution.Run(_sender, () => base.Act(), Logger);
-        }
-        catch
-        {
-            Startup?.Abort();
-            throw;
-        }
-    }
+    internal override InternalCommunicationData<object> Act() =>
+        ConnectedProtocolExecution.Run(_sender, () => base.Act(), Logger);
 
     protected override bool Publish(InternalCommunicationData<object> actData)
     {
@@ -124,32 +113,17 @@ internal sealed class PacketPublisher : BasePublisher
             )
                 return false;
         }
-        if (_sent == 0)
-            Startup?.NoFrames();
         return hadFrames;
     }
 
     private IReadOnlyList<DetailedData<object>> Send(IEnumerable<Data<object>> frames)
     {
-        var token = Startup?.Token ?? CancellationToken.None;
-        token.ThrowIfCancellationRequested();
-
         if (_sender is PacketSenderProtocol transport)
-            return transport.SendChunk(
-                frames,
-                Startup == null ? null : Startup.WaitForCapture,
-                token
-            );
+            return transport.SendChunk(frames, _beforeFirstReplay, CancellationToken.None);
 
         // An in-process sender has no upload step, so wait immediately before its first send.
         if (_sent == 0)
-            Startup?.WaitForCapture();
+            _beforeFirstReplay?.Invoke();
         return _sender.SendChunk(frames).ToArray();
-    }
-
-    public override void Dispose()
-    {
-        Startup?.Dispose();
-        base.Dispose();
     }
 }

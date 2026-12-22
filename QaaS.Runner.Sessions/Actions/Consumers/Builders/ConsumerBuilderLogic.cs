@@ -356,7 +356,7 @@ public partial class ConsumerBuilder
             );
 
             if (type is PacketReaderConfig)
-                return new PacketConsumer(this, (reader, chunkReader), timeout, policies, actionFailures, context.Logger);
+                return new PacketConsumer(this, (reader, chunkReader), timeout, policies, context.Logger);
 
             return reader != null
                     ? new Consumer(
