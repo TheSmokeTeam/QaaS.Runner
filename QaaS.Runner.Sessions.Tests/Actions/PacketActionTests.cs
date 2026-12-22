@@ -9,6 +9,7 @@ using QaaS.Framework.SDK.DataSourceObjects;
 using QaaS.Framework.SDK.Hooks.Generator;
 using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.MetaDataObjects;
+using QaaS.Runner.Sessions.Actions.Consumers;
 using QaaS.Runner.Sessions.Actions.Consumers.Builders;
 using QaaS.Runner.Sessions.Actions.Publishers.Builders;
 using QaaS.Runner.Sessions.ConfigurationObjects;
@@ -167,7 +168,7 @@ public class PacketActionTests
     public void ConsumerAlone_ReturnsFramesAndMetadata()
     {
         var action = Consumer().Build(_context, [], "test");
-        Assert.That(action?.GetType().Name, Is.EqualTo("PacketConsumer"));
+        Assert.That(action, Is.TypeOf<ChunkConsumer>());
         var result = Session()
             .AddConsumer(Consumer())
             .Build(_context, [])

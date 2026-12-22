@@ -355,9 +355,6 @@ public partial class ConsumerBuilder
                 new object?[] { consumerTypeName }
             );
 
-            if (type is PacketReaderConfig)
-                return new PacketConsumer(this, (reader, chunkReader), timeout, policies, context.Logger);
-
             return reader != null
                     ? new Consumer(
                         Name!,
@@ -392,7 +389,7 @@ public partial class ConsumerBuilder
                 e,
                 sessionName,
                 context.Logger,
-                Packet == null ? nameof(Consumer) : nameof(PacketConsumer),
+                nameof(Consumer),
                 Name!,
                 type?.GetType().Name
             );
