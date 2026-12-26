@@ -86,8 +86,6 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     /// <summary>Packet replay configuration for the bench publisher.</summary>
     /// <remarks>Sends sequential raw chunks. Action policies apply per chunk and the sender paces individual frames.</remarks>
     /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
-    [PacketActionSettings]
-    [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Serialize)], false)]
     [Description("Replays raw packets through a bench NIC over SSH")]
     public PacketSenderConfig? Packet { get; internal set; }
 

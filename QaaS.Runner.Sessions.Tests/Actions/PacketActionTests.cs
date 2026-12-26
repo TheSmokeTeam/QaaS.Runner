@@ -412,8 +412,22 @@ public class PacketActionTests
         var failures = new List<ActionFailure>();
         var builder = Publisher()
             .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json });
+        var requested = false;
+        _context.SetSessionActionOverrides(
+            new SessionActionOverrides
+            {
+                Publisher = _ =>
+                {
+                    requested = true;
+                    return (null, _sender.Object);
+                },
+            }
+        );
+
         using var action = builder.Build(_context, failures, "test");
+
         Assert.That(action, Is.Null);
-        Assert.That(failures, Has.Count.EqualTo(1));
+        Assert.That(failures.Single().Reason.Message, Does.Contain(nameof(builder.Serialize)));
+        Assert.That(requested, Is.False);
     }
 }

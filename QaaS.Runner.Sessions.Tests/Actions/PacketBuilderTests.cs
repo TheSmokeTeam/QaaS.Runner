@@ -45,6 +45,44 @@ public class PacketBuilderTests
         Assert.That(Errors(publisher), Has.Some.Contains(nameof(publisher.Chunk)));
     }
 
+    [Test]
+    public void Publisher_ValidateReportsAllIncompatibleReplaySettings()
+    {
+        var publisher = Publisher()
+            .WithChunks(new Chunks { ChunkSize = 0 })
+            .WithParallelism(2)
+            .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json });
+
+        var errors = publisher.Validate(new ValidationContext(publisher));
+
+        Assert.That(
+            errors.SelectMany(error => error.MemberNames),
+            Is.EquivalentTo(
+                new[]
+                {
+                    nameof(publisher.Chunk),
+                    nameof(publisher.Parallel),
+                    nameof(publisher.Serialize),
+                }
+            )
+        );
+    }
+
+    [Test]
+    public void Consumer_ValidateReportsAllIncompatibleCaptureSettings()
+    {
+        var consumer = Consumer()
+            .WithTimeout(0)
+            .WithDeserializer(new DeserializeConfig { Deserializer = SerializationType.Json });
+
+        var errors = consumer.Validate(new ValidationContext(consumer));
+
+        Assert.That(
+            errors.SelectMany(error => error.MemberNames),
+            Is.EquivalentTo(new[] { nameof(consumer.TimeoutMs), nameof(consumer.Deserialize) })
+        );
+    }
+
     [TestCase(1, 1, null)]
     [TestCase(1, 2, "sequential chunk sends")]
     [TestCase(null, 1, "positive Chunk.ChunkSize")]
