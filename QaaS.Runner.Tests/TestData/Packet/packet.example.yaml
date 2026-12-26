@@ -5,8 +5,5 @@ variables:
     Port: 22
     PrivateKeyPath: /path/to/bench-key
     OperatingSystem: Linux
-    RemoteTempDirectory: /tmp/qaas
-    TcpreplayPath: tcpreplay
-    DumpcapPath: dumpcap
   tx: enp1s0
   rx: enp2s0

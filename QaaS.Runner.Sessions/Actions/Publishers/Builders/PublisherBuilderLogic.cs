@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using QaaS.Framework.Configurations;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
@@ -484,6 +485,8 @@ public partial class PublisherBuilder
         ISenderConfig? type = null;
         try
         {
+            if (Packet != null)
+                Validator.ValidateProperty(Packet, new ValidationContext(this) { MemberName = nameof(Packet) });
             var allTypes = new List<ISenderConfig?>
             {
                 RabbitMq,
@@ -558,9 +561,6 @@ public partial class PublisherBuilder
                 new object?[] { publisherTypeName }
             );
 
-            if (type is PacketSenderConfig)
-                return new PacketPublisher(this, (sender, chunkSender), context.Logger);
-
             return sender != null
                     ? new Publisher(
                         Name!,
@@ -603,7 +603,7 @@ public partial class PublisherBuilder
                 e,
                 sessionName,
                 context.Logger,
-                Packet == null ? nameof(Publisher) : nameof(PacketPublisher),
+                nameof(Publisher),
                 Name!,
                 type?.GetType().Name
             );

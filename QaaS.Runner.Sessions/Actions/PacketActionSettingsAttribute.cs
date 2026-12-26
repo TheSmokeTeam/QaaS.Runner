@@ -15,7 +15,7 @@ internal sealed class PacketActionSettingsAttribute : ValidationAttribute
 
         return validationContext.ObjectInstance switch
         {
-            PublisherBuilder { Parallel.Parallelism: > 1 } => new ValidationResult(
+            PublisherBuilder { Parallel.Parallelism: not 1 } => new ValidationResult(
                 "Packet publishing requires sequential chunk sends.",
                 [nameof(PublisherBuilder.Parallel)]
             ),

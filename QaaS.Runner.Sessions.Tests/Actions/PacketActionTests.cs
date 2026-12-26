@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using Moq;
 using NUnit.Framework;
 using QaaS.Framework.Policies;
@@ -9,8 +10,11 @@ using QaaS.Framework.SDK.DataSourceObjects;
 using QaaS.Framework.SDK.Hooks.Generator;
 using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.MetaDataObjects;
+using QaaS.Framework.SDK.Session.SessionDataObjects;
+using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.Actions.Consumers;
 using QaaS.Runner.Sessions.Actions.Consumers.Builders;
+using QaaS.Runner.Sessions.Actions.Publishers;
 using QaaS.Runner.Sessions.Actions.Publishers.Builders;
 using QaaS.Runner.Sessions.ConfigurationObjects;
 using QaaS.Runner.Sessions.RuntimeOverrides;
@@ -78,11 +82,11 @@ public class PacketActionTests
         generator
             .Setup(g =>
                 g.Generate(
-                    It.IsAny<System.Collections.Immutable.IImmutableList<QaaS.Framework.SDK.Session.SessionDataObjects.SessionData>>(),
-                    It.IsAny<System.Collections.Immutable.IImmutableList<DataSource>>()
+                    It.IsAny<IImmutableList<SessionData>>(),
+                    It.IsAny<IImmutableList<DataSource>>()
                 )
             )
-            .Returns(Enumerable.Range(0, 7).Select(i => (Data<object>)Frame(i)));
+            .Returns(Enumerable.Range(0, 5).Select(i => (Data<object>)Frame(i)));
         var data = new DataSource
         {
             Name = "frames",
@@ -119,7 +123,7 @@ public class PacketActionTests
 
     [TestCase(0)]
     [TestCase(1)]
-    public void PublisherAlone_TrimsBeforeChunkingAndKeepsOrder(int burstPauseMs)
+    public void PublisherAlone_SendsSelectedFramesInOrder(int burstPauseMs)
     {
         var result = Session()
             .AddPublisher(Publisher(burstPauseMs: burstPauseMs))
@@ -138,30 +142,15 @@ public class PacketActionTests
     [Test]
     public void Publisher_UsesNativeIterationAndChunkPolicyBoundaries()
     {
-        var publisher = Publisher(11)
+        var publisher = Publisher(10)
             .WithIterations(2)
-            .AddPolicy(new PolicyBuilder().WithCount(new CountPolicyConfig { Count = 4 }));
+            .AddPolicy(new PolicyBuilder().WithCount(new CountPolicyConfig { Count = 3 }));
         var result = Session()
             .AddPublisher(publisher)
             .Build(_context, [])
             .Run(_context.ExecutionData)!;
         Assert.That(result.SessionFailures, Is.Empty);
-        Assert.That(_events, Is.EqualTo(new[] { "send3", "send3", "send1", "send3" }));
-    }
-
-    [Test]
-    public void Publisher_DurationLimitsTheSelectedFramesAtTheRequestedRate()
-    {
-        var builder = Publisher()
-            .Configure(
-                new PacketSenderConfig { ReplayRatePacketsPerSecond = 2, ReplayDurationSeconds = 1 }
-            );
-        var result = Session()
-            .AddPublisher(builder)
-            .Build(_context, [])
-            .Run(_context.ExecutionData)!;
-        Assert.That(result.SessionFailures, Is.Empty);
-        Assert.That(result.Inputs!.Single().Data, Has.Count.EqualTo(2));
+        Assert.That(_events, Is.EqualTo(new[] { "send3", "send2", "send3" }));
     }
 
     [Test]
@@ -194,6 +183,11 @@ public class PacketActionTests
     )
     {
         using var publisher = Publisher().Build(_context, [], "test")!;
+        Assert.That(publisher, Is.TypeOf<ChunkPublisher>());
+        publisher.InitializeIterableSerializableSaveIterator(
+            _context.ExecutionData.SessionDatas,
+            _context.ExecutionData.DataSources
+        );
         using var consumer = Consumer().Build(_context, [], "test")!;
         if (publishFirst)
             publisher.ExportRunningCommunicationData(_context, "test");
@@ -230,6 +224,11 @@ public class PacketActionTests
         var other = CreationalFunctions.CreateContext("other", []);
         other.SetSessionActionOverrides(_context.GetSessionActionOverrides()!);
         using var publisher = Publisher().Build(_context, [], "test")!;
+        Assert.That(publisher, Is.TypeOf<ChunkPublisher>());
+        publisher.InitializeIterableSerializableSaveIterator(
+            _context.ExecutionData.SessionDatas,
+            _context.ExecutionData.DataSources
+        );
         using var consumer = Consumer().Build(other, [], "other")!;
         publisher.ExportRunningCommunicationData(_context, "test");
         consumer.ExportRunningCommunicationData(other, "other");
@@ -319,5 +318,102 @@ public class PacketActionTests
             .Run(_context.ExecutionData)!;
         Assert.That(result.SessionFailures, Is.Not.Empty);
         _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Exactly(2));
+    }
+
+    [TestCase(0, false)]
+    [TestCase(-1, false)]
+    [TestCase(100, true)]
+    public void DirectConsumer_InvalidSettingsFailBeforeReaderCreation(
+        int timeout,
+        bool deserialize
+    )
+    {
+        var consumer = Consumer().WithTimeout(timeout);
+        if (deserialize)
+            consumer.WithDeserializer(
+                new DeserializeConfig { Deserializer = SerializationType.Json }
+            );
+        var failures = new List<ActionFailure>();
+        var requested = false;
+        _context.SetSessionActionOverrides(
+            new SessionActionOverrides
+            {
+                Consumer = _ =>
+                {
+                    requested = true;
+                    return (null, _reader.Object);
+                },
+                Publisher = _ => (null, _sender.Object),
+            }
+        );
+        using var action = consumer.Build(_context, failures, "test");
+        Assert.That(action, Is.Null);
+        Assert.That(failures, Has.Count.EqualTo(1));
+        Assert.That(requested, Is.False);
+        using var publisher = Publisher().Build(_context, failures, "test");
+        Assert.That(publisher, Is.Not.Null);
+    }
+
+    [Test]
+    public void ChunkPublisher_LogsOriginalsWithConfirmationTimestamps()
+    {
+        var when = DateTime.UnixEpoch.AddHours(1);
+        _sender
+            .Setup(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()))
+            .Returns(
+                (IEnumerable<Data<object>> items) =>
+                    items.Select(_ => new DetailedData<object>
+                    {
+                        Body = new byte[] { 99 },
+                        Timestamp = when,
+                    })
+            );
+        var result = Session()
+            .AddPublisher(Publisher())
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+        Assert.That(result.SessionFailures, Is.Empty);
+        var item = result.Inputs!.Single().Data.First();
+        Assert.That(item.Body, Is.EqualTo(new byte[] { 0 }));
+        Assert.That(item.MetaData!.Packet!.SequenceIndex, Is.Zero);
+        Assert.That(item.Timestamp, Is.EqualTo(when));
+    }
+
+    [TestCase(0)]
+    [TestCase(2)]
+    [TestCase(4)]
+    public void ChunkPublisher_RejectsIncompleteOrExtraReplies(int replies)
+    {
+        _sender
+            .Setup(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()))
+            .Returns(Enumerable.Range(0, replies).Select(Frame));
+        var result = Session()
+            .AddPublisher(Publisher())
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+        Assert.That(result.SessionFailures, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public void ChunkPublisher_ByteSplitsPreserveOrder()
+    {
+        var builder = Publisher().WithChunks(new Chunks { ChunkSize = 3, MaxBytes = 2 });
+        var result = Session()
+            .AddPublisher(builder)
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+        Assert.That(result.SessionFailures, Is.Empty);
+        Assert.That(_events, Is.EqualTo(new[] { "send2", "send2", "send1" }));
+    }
+
+    [Test]
+    public void Publisher_SerializerIsRejectedBeforeCreatingSender()
+    {
+        var failures = new List<ActionFailure>();
+        var builder = Publisher()
+            .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json });
+        using var action = builder.Build(_context, failures, "test");
+        Assert.That(action, Is.Null);
+        Assert.That(failures, Has.Count.EqualTo(1));
     }
 }

@@ -11,12 +11,13 @@ namespace QaaS.Runner.Sessions.Tests.Actions;
 public class PacketBenchTests
 {
     [
-        Test,
+        TestCase(true),
+        TestCase(false),
         Explicit(
             "Requires an isolated Packet bench and QAAS_PACKET_BENCH_VARIABLES pointing to its Runner variables YAML"
         )
     ]
-    public void CaptureBeforeReplay_ReceivesOnlyMatchingFramesInOrder()
+    public void CaptureBeforeReplay_VerifiesFilterOrUnfilteredBoundaryTiming(bool filtered)
     {
         var path = Environment.GetEnvironmentVariable("QAAS_PACKET_BENCH_VARIABLES");
         Assert.That(path, Is.Not.Null.And.Not.Empty);
@@ -28,15 +29,15 @@ public class PacketBenchTests
         var senderConfig = bench.Get<PacketSenderConfig>()! with
         {
             TransmitInterface = variables.GetValue<string>("tx")!,
-            ReplayRatePacketsPerSecond = 10,
+            ReplayRatePacketsPerSecond = filtered ? 10 : 2,
             ReplayPacketCount = 4,
-            BurstPauseMs = 50,
+            BurstPauseMs = filtered ? 50 : 0,
         };
         var readerConfig = bench.Get<PacketReaderConfig>()! with
         {
             CaptureInterface = variables.GetValue<string>("rx")!,
-            BpfFilter = "udp dst port 49001",
-            CapturePacketCount = 3,
+            BpfFilter = filtered ? "udp dst port 49001" : null,
+            CapturePacketCount = filtered ? 3 : 4,
             CaptureDurationSeconds = 10,
         };
         Assert.That(senderConfig.TransmitInterface, Is.Not.Null.And.Not.Empty);
@@ -62,12 +63,32 @@ public class PacketBenchTests
         capture.Connect(cancellationToken);
 
         var replayed = frames
-            .Chunk(2)
+            .Chunk(filtered ? 2 : 1)
             .SelectMany(burst => sender.SendChunk(burst, cancellationToken))
             .ToArray();
         var received = capture.ReadChunk(TimeSpan.FromSeconds(15), cancellationToken).ToArray();
 
         Assert.That(replayed, Has.Length.EqualTo(4));
+        if (!filtered)
+        {
+            Assert.That(
+                received.Select(frame => frame.Body),
+                Is.EqualTo(frames.Select(frame => frame.Body))
+            );
+            var timestamps = received
+                .Select(frame => frame.MetaData!.Packet!.TimestampUtc!.Value)
+                .ToArray();
+            foreach (
+                var gap in timestamps.Zip(timestamps.Skip(1), (previous, current) =>
+                    current - previous
+                )
+            )
+            {
+                TestContext.WriteLine($"Inter-frame gap {gap.TotalMilliseconds:F3} ms");
+                Assert.That(gap, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(500)));
+            }
+            return;
+        }
         Assert.That(
             received.Select(frame => frame.Body),
             Is.EqualTo(new[] { frames[0].Body, frames[2].Body, frames[3].Body })

@@ -84,6 +84,7 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     public SftpSenderConfig? Sftp { get; internal set; }
 
     /// <summary>Packet replay configuration for the bench publisher.</summary>
+    /// <remarks>Sends sequential raw chunks. Action policies apply per chunk and the sender paces individual frames.</remarks>
     /// <qaas-docs group="Configuration as Code" subgroup="Publishers" />
     [PacketActionSettings]
     [RequiredOrNullBasedOnOtherFieldsConfiguration([nameof(Serialize)], false)]
