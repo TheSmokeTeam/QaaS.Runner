@@ -15,13 +15,11 @@ over transaction logs, and reports via Allure and ReportPortal. Target: net10.0.
 | QaaS.Runner.Assertions | Assertion evaluation, `AllureReporter`, `ReportPortalReporter`, `LinkBuilder` (Kibana/Prometheus/Grafana) |
 | QaaS.Runner.Storage | Persistence: FileSystem and Amazon S3 (enables Act/Assert split) |
 | QaaS.Runner.Infrastructure | Template rendering, datetime math, timezones |
-| QaaS.Runner.E2ETests | Integration tests with real brokers (RabbitMQ) |
 
 ## Build & test
 ```shell
 dotnet build -m QaaS.Runner.sln
 dotnet test QaaS.Runner.sln
-# Note: QaaS.Runner.E2ETests has OutputType=Exe and is NOT run by dotnet test.
 # Canonical run:
 dotnet run --project QaaS.Runner -- run test.qaas.yaml
 ```
@@ -57,7 +55,6 @@ dotnet run --project QaaS.Runner -- run test.qaas.yaml
   ReportPortal failure does not block test outcome.
 - **`${variables:x}` placeholders** are resolved by QaaS.Framework.Configurations; do not
   pre-expand them in C# code.
-- **E2ETests require live RabbitMQ** — always filter them out in unit/integration CI jobs.
 
 ## Process
 Keep user-facing docs focused on current behavior, configuration, examples and operational limits.

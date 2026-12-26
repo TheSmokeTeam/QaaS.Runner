@@ -21,6 +21,8 @@ namespace QaaS.Runner.Sessions.Actions.Transactions;
 
 public class Transaction : StagedAction
 {
+    private readonly string? _configurationDataSource;
+    private object? _configurationBody;
     private readonly string[]? _dataSourceNames;
     private readonly string[]? _dataSourcePatterns;
     private readonly SerializationType? _deserializationType;
@@ -39,6 +41,7 @@ public class Transaction : StagedAction
     private readonly ISerializer? _serializer;
     private readonly bool _sendEmptyRequest;
     private readonly ITransactor _transactor;
+    private readonly IDisposable? _ownedResource;
 
     private IEnumerable<Data<object>>? _generatedData;
     private IterableSerializableDataIterator _iterableSerializableSaveIterator = default!;
@@ -81,8 +84,7 @@ public class Transaction : StagedAction
             dataSourceNames,
             logger,
             false
-        )
-    { }
+        ) { }
 
     internal Transaction(
         string name,
@@ -101,11 +103,15 @@ public class Transaction : StagedAction
         string[]? dataSourcePatterns,
         string[]? dataSourceNames,
         ILogger logger,
-        bool sendEmptyRequest
+        bool sendEmptyRequest,
+        IDisposable? ownedResource = null,
+        string? configurationDataSource = null
     )
         : base(name, stage, policies, logger)
     {
         _transactor = transactor;
+        _ownedResource = ownedResource;
+        _configurationDataSource = configurationDataSource;
         _inputDataFilter = inputDataFilter;
         _outputDataFilter = outputDataFilter;
         _dataSourceNames = dataSourceNames;
@@ -140,6 +146,14 @@ public class Transaction : StagedAction
         };
     }
 
+    /// <summary>Releases the transaction's worker limit and factory-owned protocol resources.</summary>
+    public override void Dispose()
+    {
+        _ownedResource?.Dispose();
+        _parallelismSemaphore?.Dispose();
+        base.Dispose();
+    }
+
     public void InitializeIterableSerializableSaveIterator(
         List<SessionData?> ranSessions,
         List<DataSource> dataSources
@@ -155,26 +169,46 @@ public class Transaction : StagedAction
         }
         else
         {
-            _generatedData = EnumerableExtensions
+            var sessions = ranSessions.OfType<SessionData>().ToImmutableList();
+            var sources = dataSources.ToImmutableList();
+            var primary = EnumerableExtensions
                 .GetFilteredConfigurationObjectList(
-                    dataSources.ToImmutableList(),
+                    sources,
                     _dataSourcePatterns,
                     RegexFilters.DataSource,
                     "DataSource List"
                 )
                 .Union(
                     EnumerableExtensions.GetFilteredConfigurationObjectList(
-                        dataSources.ToImmutableList(),
+                        sources,
                         _dataSourceNames,
                         NameFilters.DataSource,
                         "DataSource List"
                     )
-                )
-                .SelectMany(ds =>
-                    ds.Retrieve(
-                        ranSessions.Where(sessionData => sessionData != null).ToImmutableList()!
-                    )
                 );
+            if (_configurationDataSource is { } name)
+            {
+                var matches = sources
+                    .Where(ds => NameFilters.DataSource(ds, name))
+                    .Take(2)
+                    .ToArray();
+                if (matches.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must match exactly one source."
+                    );
+                primary = primary.Where(ds => !NameFilters.DataSource(ds, name)).ToArray();
+                if (!primary.Any())
+                    throw new InvalidOperationException(
+                        $"Select a primary input source in addition to Temporal.ConfigurationDataSource '{name}'."
+                    );
+                var settings = matches[0].Retrieve(sessions).Take(2).ToArray();
+                if (settings.Length != 1)
+                    throw new InvalidOperationException(
+                        $"Temporal.ConfigurationDataSource '{name}' must yield exactly one item."
+                    );
+                _configurationBody = settings[0].Body;
+            }
+            _generatedData = primary.SelectMany(ds => ds.Retrieve(sessions));
             _iterableSerializableSaveIterator = new IterableSerializableDataIterator(
                 _generatedData,
                 _serializer
@@ -249,10 +283,11 @@ public class Transaction : StagedAction
     /// <returns>True if should continue and false if not.</returns>
     private bool Transact(InternalCommunicationData<object> actData)
     {
+        var iterationOffset = _iterableSerializableSaveIterator.IteratedData.Count;
         var indexedDataToTransact = _iterableSerializableSaveIterator
-            .IterateEnumerable()
-            .Select((data, pairIndex) => (data, pairIndex));
-        // Parallel execution materializes input before workers index into IteratedData.
+            .IterateWithOriginal()
+            .Select((data, pairIndex) => (data.Original, data.Serialized, pairIndex));
+        // Parallel execution materializes input before starting workers.
         // Sequential execution enumerates the input lazily.
         if (_parallelism != null)
             indexedDataToTransact = indexedDataToTransact.ToList();
@@ -267,38 +302,48 @@ public class Transaction : StagedAction
                     try
                     {
                         _parallelismSemaphore?.Wait();
-                        transactionData = _transactor.Transact(item.data);
+                        var request = item.Serialized;
+                        if (_configurationDataSource != null)
+                            request = request with
+                            {
+                                Body = new TemporalActivityArguments(
+                                    request.Body,
+                                    _configurationBody
+                                ),
+                            };
+                        transactionData = _transactor.Transact(request);
                     }
                     finally
                     {
                         _parallelismSemaphore?.Release();
                     }
 
-                    var iteratedDataItem =
-                        _iterableSerializableSaveIterator.GetDataBeforeSerialization(
-                            item.pairIndex
-                        );
+                    var sent = transactionData.Item1;
+                    var input = item.Original.CloneDetailed(sent.Timestamp);
+                    var matchIndex = item.pairIndex;
+                    if (_transactor is TemporalProtocol)
+                    {
+                        // Temporal repeats carry distinct execution references across source passes.
+                        input = input with
+                        {
+                            MetaData = sent.MetaData,
+                        };
+                        matchIndex = checked(iterationOffset + item.pairIndex);
+                    }
 
                     LogData(
                         actData,
-                        iteratedDataItem
-                            .CloneDetailed(transactionData.Item1.Timestamp)
-                            .AddIoMatchIndexToDetailedData(item.pairIndex),
+                        input.AddIoMatchIndexToDetailedData(matchIndex),
                         InputOutputState.OnlyInput
                     );
-                    var response = transactionData.Item2?.AddIoMatchIndexToDetailedData(
-                        item.pairIndex
-                    );
-                    if (response != null)
-                    {
+                    if (transactionData.Item2 is { } response)
                         LogData(
                             actData,
                             response
-                                .CloneDetailed(transactionData.Item2?.Timestamp)
-                                .AddIoMatchIndexToDetailedData(item.pairIndex),
+                                .CloneDetailed(response.Timestamp)
+                                .AddIoMatchIndexToDetailedData(matchIndex),
                             InputOutputState.OnlyOutput
                         );
-                    }
 
                     if (Policies != null)
                     {

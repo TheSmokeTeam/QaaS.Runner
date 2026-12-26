@@ -1,7 +1,0 @@
-variables:
-  rabbitmq:
-    Host: localhost
-    Port: 5672
-    Username: admin
-    Password: admin
-    RoutingKey: SomeRoutingKey

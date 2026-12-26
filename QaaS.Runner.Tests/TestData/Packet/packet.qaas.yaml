@@ -11,7 +11,7 @@ DataSources:
     GeneratorConfiguration:
       DataArrangeOrder: AsciiAsc
       FileSystem:
-        Path: Cases/Packet/frames
+        Path: TestData/Packet
         SearchPattern: '*.pcap'
   - Name: Frames
     Generator: FromPcap

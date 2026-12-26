@@ -3,7 +3,7 @@ using QaaS.Framework.SDK.DataSourceObjects;
 using QaaS.Framework.SDK.Hooks.Assertion;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 
-namespace QaaS.Runner.E2ETests.Assertions;
+namespace QaaS.Runner.Tests.BuilderTests;
 
 /// <summary>Checks an isolated cable loopback with a nonmatching frame between two matching frames.</summary>
 public sealed class PacketRoundTripAssertion : BaseAssertion<object>
