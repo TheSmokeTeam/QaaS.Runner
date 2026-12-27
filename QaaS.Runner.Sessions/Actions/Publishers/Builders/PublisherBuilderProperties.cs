@@ -30,6 +30,16 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     [Description("The name of the publisher")]
     public string? Name { get; internal set; }
 
+    /// <summary>
+    /// Limits the messages retained for live readers, session history, storage and assertions.
+    /// </summary>
+    [Range(0, int.MaxValue)]
+    [Description(
+        "Keep up to this many completed messages across the entire action. "
+            + "Omit to keep all records. Zero keeps none. I/O, deserialization and policies still run."
+    )]
+    public int? CaptureLimit { get; internal set; }
+
     [RequiredIfAny(nameof(DataSourcePatterns), [null])]
     [Description(
         "The name of the data sources to publish the data of" +
@@ -52,7 +62,10 @@ public partial class PublisherBuilder : ICloneable<PublisherBuilder>
     public ulong SleepTimeMs { get; internal set; } = 0;
     [Description("Optional worker limit for this publisher. Omit for sequential execution. Workers send individual items or chunks on the action's shared sender; completion order is not guaranteed.")]
     public Parallel? Parallel { get; internal set; }
-    [Description("Determines whether the publisher acts as a chunk publisher")]
+
+    [Description(
+        "Send one chunk per operation. Policies count chunks. RabbitMQ chunks require PublisherConfirms and a chunk-capable Framework."
+    )]
     public Chunks? Chunk { get; internal set; }
     [Description("The stage in which the Publisher runs at")]
     [DefaultValue((int)OrderedActions.Publishers)]

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
@@ -8,6 +9,83 @@ namespace QaaS.Runner.Assertions.Tests;
 [TestFixture]
 public class ActionFailureNormalizerTests
 {
+    [Test]
+    public void Normalize_DuplicateDiagnostics_PrefersCompletenessThenOrdinalText()
+    {
+        var plain = CreateS3Failure("request-0", "host-0");
+        var partial = plain with
+        {
+            Reason = new Reason
+            {
+                Message =
+                    "S3 operation failed: StatusCode=404 NotFound, ErrorCode=NoSuchKey, Message=missing object",
+                Description = "RequestId: request-0",
+            },
+        };
+        var a = CreateS3Failure("request-a", "host-a");
+        var z = CreateS3Failure("request-z", "host-z");
+
+        var expected = ActionFailureNormalizer.Normalize([a]);
+        var source = new List<ActionFailure> { partial, z, a, partial };
+
+        Assert.That(ActionFailureNormalizer.Normalize(source), Is.EqualTo(expected));
+        Assert.That(
+            ActionFailureNormalizer.Normalize(source.AsEnumerable().Reverse()),
+            Is.EqualTo(expected)
+        );
+    }
+
+    [Test]
+    public void Normalize_Iterator_EnumeratesOnceAndKeepsOrdinalOrder()
+    {
+        var calls = 0;
+        IEnumerable<ActionFailure> Failures()
+        {
+            calls++;
+            yield return CreateNonS3Failure("b");
+            yield return CreateNonS3Failure("A");
+            yield return CreateNonS3Failure("b");
+        }
+
+        var result = ActionFailureNormalizer.Normalize(Failures());
+
+        Assert.That(calls, Is.EqualTo(1));
+        Assert.That(result.Select(item => item.Reason.Description), Is.EqualTo(new[] { "A", "b" }));
+    }
+
+    [Test]
+    public void Normalize_EmptySession_ReturnsIndependentMutableLists()
+    {
+        var failures = new List<ActionFailure>();
+        var first = ActionFailureNormalizer.Normalize(failures);
+        var second = ActionFailureNormalizer.Normalize(failures);
+
+        first.Add(new ActionFailure());
+        Assert.That(failures, Is.Empty);
+        Assert.That(second, Is.Empty);
+    }
+
+    [TestCase("  timed out\r\n  ")]
+    [TestCase("S3 operation failed: StatusCode=404 NotFound, Message=missing key")]
+    public void Normalize_SingleFailure_MatchesNormalizationOfEquivalentDuplicates(string message)
+    {
+        var failure = new ActionFailure
+        {
+            Name = "Read",
+            Reason = new Reason { Message = message, Description = " first\r\nsecond  " },
+        };
+        var failures = new List<ActionFailure> { failure };
+        var expected = ActionFailureNormalizer.Normalize([failure, failure]);
+
+        var result = ActionFailureNormalizer.Normalize(failures);
+
+        Assert.That(result, Is.EqualTo(expected));
+        Assert.That(result.Single(), Is.Not.SameAs(failure));
+        Assert.That(result.Single().Reason, Is.Not.SameAs(failure.Reason));
+        Assert.That(failure.Reason.Description, Is.EqualTo(" first\r\nsecond  "));
+        Assert.That(failure.Reason.Message, Is.EqualTo(message));
+    }
+
     [Test]
     public void Normalize_CanonicalizesEquivalentWhitespaceIndependentlyOfInputOrder()
     {

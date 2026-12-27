@@ -3,13 +3,14 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using QaaS.Framework.SDK.ConfigurationObjects;
 using QaaS.Framework.SDK.Extensions;
-using Qaas.Mocker.CommunicationObjects;
 using QaaS.Framework.SDK.Session;
 using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.Serialization;
 using QaaS.Framework.Serialization.Deserializers;
+using Qaas.Mocker.CommunicationObjects;
 using Qaas.Mocker.CommunicationObjects.ConfigurationObjects.Command;
 using QaaS.Runner.Sessions.ConfigurationObjects;
+using StackExchange.Redis;
 using CommunicationInputOutputState = QaaS.Framework.SDK.ConfigurationObjects.InputOutputState;
 
 namespace QaaS.Runner.Sessions.Actions.MockerCommands;
@@ -110,19 +111,70 @@ public class ConsumeMockerCommand : MockerCommand
     {
         Logger.LogDebug("Starting Redis queue consume from {QueueName} with idle timeout {TimeoutMs} ms",
             queueName, timeoutMs);
-        var stopwatch = new Stopwatch();
-        stopwatch.Restart();
+        var batchSize = _consumeConfig.PopBatchSize;
+        ArgumentOutOfRangeException.ThrowIfLessThan(
+            batchSize,
+            1,
+            nameof(_consumeConfig.PopBatchSize)
+        );
+        var interval = _consumeConfig.PollIntervalMs;
+        ArgumentOutOfRangeException.ThrowIfNegative(
+            interval,
+            nameof(_consumeConfig.PollIntervalMs)
+        );
+        var stopwatch = Stopwatch.StartNew();
         while (stopwatch.ElapsedMilliseconds < timeoutMs)
         {
-            var serializedMessage = RedisDatabase.ListLeftPop(queueName);
-            if (serializedMessage.IsNullOrEmpty) continue;
-            var message = JsonSerializer.Deserialize<DetailedData<byte[]>>((byte[])serializedMessage!);
-            yield return message!;
-            stopwatch.Restart();
+            // Keep the original single-pop semantics, including on malformed input.
+            if (batchSize == 1)
+            {
+                var value = RedisDatabase.ListLeftPop(queueName);
+                if (value.IsNullOrEmpty)
+                {
+                    if (value.IsNull)
+                        PauseAfterEmptyRead(stopwatch, timeoutMs, interval);
+                    continue;
+                }
+
+                yield return Deserialize(value);
+                stopwatch.Restart();
+                continue;
+            }
+
+            // Redis 6.2+ removes a complete batch atomically and returns it in list order.
+            var batch = RedisDatabase.ListLeftPop(queueName, batchSize, CommandFlags.None);
+            if (batch is not { Length: > 0 })
+            {
+                PauseAfterEmptyRead(stopwatch, timeoutMs, interval);
+                continue;
+            }
+
+            foreach (var value in batch)
+            {
+                if (value.IsNullOrEmpty)
+                    continue;
+
+                yield return Deserialize(value);
+                stopwatch.Restart();
+            }
         }
 
         Logger.LogInformation("Stopped Redis queue consume from {QueueName} after {TimeoutMs} ms of inactivity",
             queueName, timeoutMs);
     }
+
+    // Keep polling while work is available. Leave the end of the idle window
+    // available for a last read, subject to the thread's scheduling delay.
+    private static void PauseAfterEmptyRead(Stopwatch stopwatch, int timeoutMs, int interval)
+    {
+        if (interval == 0)
+            return;
+        var remaining = timeoutMs - stopwatch.ElapsedMilliseconds - 1;
+        if (remaining > 0)
+            Thread.Sleep((int)Math.Min(interval, remaining));
+    }
+
+    private static DetailedData<byte[]> Deserialize(RedisValue value) =>
+        JsonSerializer.Deserialize<DetailedData<byte[]>>((byte[])value!)!;
 }
 

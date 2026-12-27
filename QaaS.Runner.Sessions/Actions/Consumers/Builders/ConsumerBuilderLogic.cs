@@ -8,7 +8,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
 using QaaS.Framework.Protocols.ConfigurationObjects.Sql;
-using QaaS.Framework.Protocols.Protocols.Factories;
+using QaaS.Framework.Protocols.Protocols;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Session;
@@ -24,6 +24,22 @@ namespace QaaS.Runner.Sessions.Actions.Consumers.Builders;
 
 public partial class ConsumerBuilder
 {
+    /// <summary>
+    /// Keeps at most <paramref name="limit"/> completed messages for this action.
+    /// </summary>
+    /// <remarks>
+    /// A null limit keeps all records. A zero limit runs the action without retaining its records.
+    /// Any live readers, subsequent actions, storage and assertions see only the captured records.
+    /// Parallel workers can finish in any order.
+    /// </remarks>
+    /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
+    public ConsumerBuilder WithCaptureLimit(int? limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(limit.GetValueOrDefault());
+        CaptureLimit = limit;
+        return this;
+    }
+
     /// <summary>
     /// Sets the name used for the current Runner consumer builder instance.
     /// </summary>
@@ -277,6 +293,7 @@ public partial class ConsumerBuilder
     )
     {
         IReaderConfig? type = null;
+        IDisposable? ownedProtocol = null;
         try
         {
             var policies = PolicyBuilder.BuildPolicies(Policies);
@@ -332,14 +349,23 @@ public partial class ConsumerBuilder
                 DataFilter,
                 timeZoneId
             );
+            var factoryOverride = context.GetSessionActionOverrides()?.Consumer;
             var (reader, chunkReader) =
-                context.GetSessionActionOverrides()?.Consumer?.Invoke(overrideRequest)
+                factoryOverride?.Invoke(overrideRequest)
                 ?? ProtocolFactoryCompatibility.CreateReader(
                     type,
                     context.Logger,
                     DataFilter,
                     timeZoneId
                 );
+            if (
+                factoryOverride == null
+                && reader is KafkaTopicProtocol or RabbitMqProtocol or SocketProtocol
+            )
+                ownedProtocol = (IDisposable)reader;
+            else if (factoryOverride == null && chunkReader is S3Protocol storage)
+                ownedProtocol = storage;
+
             var consumerTypeName =
                 reader?.GetType().Name ?? chunkReader?.GetType().Name ?? "Unknown";
 
@@ -362,6 +388,10 @@ public partial class ConsumerBuilder
                         deserializerSpecificType,
                         context.Logger
                     )
+                    {
+                        OwnedProtocol = ownedProtocol,
+                        CaptureLimit = CaptureLimit,
+                    }
                 : chunkReader != null
                     ? new ChunkConsumer(
                         Name!,
@@ -375,10 +405,16 @@ public partial class ConsumerBuilder
                         deserializerSpecificType,
                         context.Logger
                     )
+                    {
+                        OwnedProtocol = ownedProtocol,
+                        CaptureLimit = CaptureLimit,
+                    }
                 : null;
         }
         catch (Exception e)
         {
+            if (ownedProtocol != null)
+                new[] { ownedProtocol }.DisposeOfEnumerable("incomplete action", context.Logger);
             actionFailures.AppendActionFailure(
                 e,
                 sessionName,

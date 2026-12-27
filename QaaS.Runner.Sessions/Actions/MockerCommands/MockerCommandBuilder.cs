@@ -48,6 +48,13 @@ public class MockerCommandBuilder : ICloneable<MockerCommandBuilder>
     public int RequestDurationMs { get; internal set; } = 3000;
 
     [Description(
+        "Time to wait for all instance discovery replies on each attempt. Defaults to RequestDurationMs. A shorter window can exclude slow instances without reducing the command timeout."
+    )]
+    [Range(1, int.MaxValue)]
+    [DefaultValue(null)]
+    public int? DiscoveryDurationMs { get; internal set; }
+
+    [Description(
         "The amount of retries the runner will try to request the mocker server instances"
     )]
     [DefaultValue(3)]
@@ -115,6 +122,19 @@ public class MockerCommandBuilder : ICloneable<MockerCommandBuilder>
     public MockerCommandBuilder WithRequestDurationMs(int requestDurationMs)
     {
         RequestDurationMs = requestDurationMs;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the discovery window for each ping attempt without changing the command timeout.
+    /// </summary>
+    /// <param name="discoveryDurationMs">
+    /// A positive number of milliseconds, or null to use <see cref="RequestDurationMs"/>.
+    /// </param>
+    /// <qaas-docs group="Configuration as Code" subgroup="Mocker Commands" />
+    public MockerCommandBuilder WithDiscoveryDurationMs(int? discoveryDurationMs)
+    {
+        DiscoveryDurationMs = discoveryDurationMs;
         return this;
     }
 
@@ -209,6 +229,13 @@ public class MockerCommandBuilder : ICloneable<MockerCommandBuilder>
                         + "Only one type is allowed at a time."
                 );
             }
+            if (DiscoveryDurationMs is <= 0)
+                throw new ArgumentOutOfRangeException(nameof(DiscoveryDurationMs));
+            if (Command.Consume is { PopBatchSize: <= 0 })
+                throw new ArgumentOutOfRangeException(nameof(ConsumeCommandConfig.PopBatchSize));
+            if (Command.Consume is { PollIntervalMs: < 0 })
+                throw new ArgumentOutOfRangeException(nameof(ConsumeCommandConfig.PollIntervalMs));
+
             var commandTypeName = type.GetType().Name;
             context.Logger.LogDebugWithMetaData(
                 "Started building MockerCommand of type {type}",
@@ -228,7 +255,8 @@ public class MockerCommandBuilder : ICloneable<MockerCommandBuilder>
                 context.Logger
             );
 
-            return context.GetSessionActionOverrides()?.MockerCommand?.Invoke(overrideRequest)
+            var action =
+                context.GetSessionActionOverrides()?.MockerCommand?.Invoke(overrideRequest)
                 ?? type switch
                 {
                     ChangeActionStub => new ChangeActionStubMockerCommand(
@@ -263,6 +291,9 @@ public class MockerCommandBuilder : ICloneable<MockerCommandBuilder>
                     ),
                     _ => throw new InvalidOperationException("Mocker command type not supported"),
                 };
+            if (action is MockerCommand command)
+                command.DiscoveryDurationMs = DiscoveryDurationMs;
+            return action;
         }
         catch (Exception e)
         {

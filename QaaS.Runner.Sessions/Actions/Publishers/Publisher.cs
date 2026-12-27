@@ -73,7 +73,9 @@ public sealed class Publisher : BasePublisher
     /// <inheritdoc />
     protected override bool Publish(InternalCommunicationData<object> actData)
     {
-        var dataToPublish = IterableSerializableSaveIterator.IterateWithOriginal();
+        var dataToPublish = IterableSerializableSaveIterator.IterateWithOriginal(
+            saveHistory: false
+        );
 
         try
         {
@@ -81,26 +83,9 @@ public sealed class Publisher : BasePublisher
                 dataToPublish,
                 dataPair =>
                 {
-                    DetailedData<object>? sentData;
-                    try
-                    {
-                        ParallelismSemaphore?.Wait();
-                        sentData = _sender!.Send(dataPair.Serialized);
-                    }
-                    finally
-                    {
-                        ParallelismSemaphore?.Release();
-                    }
-
-                    LogData(actData, dataPair.Original.CloneDetailed(sentData?.Timestamp));
-                    if (Policies != null)
-                    {
-                        lock (Policies)
-                        {
-                            if (!Policies.RunChain())
-                                throw new StopActionException("Policy ruled to be stopped");
-                        }
-                    }
+                    var sentData = _sender!.Send(dataPair.Serialized);
+                    LogPublished(actData, dataPair.Original, sentData, sentData?.Timestamp);
+                    ApplyPolicies();
                 },
                 Parallelism != null,
                 Parallelism ?? 1

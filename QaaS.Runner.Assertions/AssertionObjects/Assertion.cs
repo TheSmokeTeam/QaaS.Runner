@@ -1,14 +1,13 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using Microsoft.Extensions.Configuration;
-using QaaS.Framework.SDK.ConfigurationObjectFilters;
 using QaaS.Framework.SDK.DataSourceObjects;
-using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Hooks.Assertion;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
 using QaaS.Runner.Assertions.LinkBuilders;
 using QaaS.Runner.Assertions.Reporters.Allure;
 using QaaS.Runner.Assertions.Reporters.ReportPortal;
+using QaaS.Runner.Infrastructure;
 
 namespace QaaS.Runner.Assertions.AssertionObjects;
 
@@ -67,41 +66,15 @@ public class Assertion
         var nonNullSessionDataList = sessionDataList
             .Where(sessionData => sessionData != null)
             .Select(sd => sd!)
-            .ToImmutableList();
+            .ToList();
         var availableDataSources = dataSourceList ?? ImmutableList<DataSource>.Empty;
 
         // Set assertion's dataSources and sessions based on provided names & patterns
-        DataSourceList = EnumerableExtensions
-            .GetFilteredConfigurationObjectList(
-                availableDataSources,
-                _dataSourcePatterns,
-                RegexFilters.DataSource,
-                "DataSource List"
-            )
-            .Union(
-                EnumerableExtensions.GetFilteredConfigurationObjectList(
-                    availableDataSources,
-                    _dataSourceNames,
-                    NameFilters.DataSource,
-                    "DataSource List"
-                )
-            )
+        DataSourceList = Selection
+            .Sources(availableDataSources, _dataSourcePatterns, _dataSourceNames)
             .ToImmutableList();
-        SessionDataList = EnumerableExtensions
-            .GetFilteredConfigurationObjectList(
-                nonNullSessionDataList,
-                _sessionPatterns!,
-                RegexFilters.SessionData,
-                "SessionData List"
-            )
-            .Union(
-                EnumerableExtensions.GetFilteredConfigurationObjectList(
-                    nonNullSessionDataList,
-                    _sessionNames!,
-                    NameFilters.SessionData,
-                    "SessionData List"
-                )
-            )
+        SessionDataList = Selection
+            .Sessions(nonNullSessionDataList, _sessionPatterns, _sessionNames)
             .ToImmutableList();
 
         var sessionTimesList = SessionDataList

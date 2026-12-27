@@ -1,13 +1,12 @@
 using System.Collections.Immutable;
 using Microsoft.Extensions.Logging;
-using QaaS.Framework.SDK.ConfigurationObjectFilters;
 using QaaS.Framework.SDK.ConfigurationObjects;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.DataSourceObjects;
-using QaaS.Framework.SDK.Extensions;
 using QaaS.Framework.SDK.Hooks.Probe;
 using QaaS.Framework.SDK.Session.DataObjects;
 using QaaS.Framework.SDK.Session.SessionDataObjects;
+using QaaS.Runner.Infrastructure;
 
 namespace QaaS.Runner.Sessions.Actions.Probes;
 
@@ -52,16 +51,14 @@ public class Probe : StagedAction
     {
     }
 
-    public void InitializeIterableSerializableSaveIterator(List<SessionData?> ranSessions, List<DataSource> dataSources)
+    public void InitializeIterableSerializableSaveIterator(
+        List<SessionData?> ranSessions,
+        List<DataSource> dataSources
+    )
     {
-        DataSources = EnumerableExtensions.GetFilteredConfigurationObjectList(dataSources.ToImmutableList(),
-                _dataSourcePatterns,
-                RegexFilters.DataSource,
-                "DataSource List")
-            .Union(EnumerableExtensions.GetFilteredConfigurationObjectList(dataSources.ToImmutableList(),
-                _dataSourceNames,
-                NameFilters.DataSource,
-                "DataSource List")).ToList();
+        DataSources = Selection
+            .Sources(dataSources, _dataSourcePatterns, _dataSourceNames)
+            .ToList();
         SessionDataList = ranSessions.Where(sessionData => sessionData != null).ToList()!;
         Logger.LogDebug("Prepared probe {ActionName}. SessionCount={SessionCount}, DataSourceCount={DataSourceCount}",
             Name, SessionDataList.Count, DataSources.Count);
