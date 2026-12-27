@@ -74,7 +74,7 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
     public IbmMqReaderConfig? IbmMqQueue { get; internal set; }
 
     /// <summary>Packet capture configuration for the bench consumer.</summary>
-    /// <remarks>Reads raw frames independently. TimeoutMs bounds the wait for each complete frame.</remarks>
+    /// <remarks>Omit Deserialize to keep raw frame bytes. TimeoutMs bounds the wait for each complete frame.</remarks>
     /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
     [Description("Captures raw packets from a bench NIC over SSH")]
     public PacketReaderConfig? Packet { get; internal set; }

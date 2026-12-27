@@ -9,7 +9,7 @@ namespace QaaS.Runner.Sessions.Actions.Consumers.Builders;
 public partial class ConsumerBuilder : IValidatableObject
 {
     /// <summary>
-    /// Validates the reader's consumption mode and the timeout and raw frame requirements of Packet capture.
+    /// Validates that the configured reader protocol resolves to a deterministic consumer mode.
     /// </summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -17,32 +17,25 @@ public partial class ConsumerBuilder : IValidatableObject
 
         var configuredProtocol = GetConfiguration();
         if (configuredProtocol == null)
-            yield break;
-
-        var chunkMode = ProtocolChunkSupport.ResolveReaderMode(configuredProtocol);
-        if (chunkMode == ProtocolChunkMode.SingleOrChunk)
         {
-            var propertyName = ProtocolChunkSupport.GetReaderConfigurationPropertyName(
-                configuredProtocol
-            );
-            yield return new ValidationResult(
-                $"The {propertyName} field is ambiguous because the configured protocol supports both single and chunk reading, but consumer configuration does not expose a chunk selection option.",
-                [propertyName]
-            );
+            return [];
         }
 
-        if (Packet == null)
-            yield break;
+        var chunkMode = ProtocolChunkSupport.ResolveReaderMode(configuredProtocol);
+        if (chunkMode != ProtocolChunkMode.SingleOrChunk)
+        {
+            return [];
+        }
 
-        if (TimeoutMs is not > 0)
-            yield return new ValidationResult(
-                "Packet requires a positive TimeoutMs.",
-                [nameof(TimeoutMs)]
-            );
-        if (Deserialize != null)
-            yield return new ValidationResult(
-                "Packet capture returns raw frames. Omit Deserialize.",
-                [nameof(Deserialize)]
-            );
+        var propertyName = ProtocolChunkSupport.GetReaderConfigurationPropertyName(
+            configuredProtocol
+        );
+        return
+        [
+            new ValidationResult(
+                $"The {propertyName} field is ambiguous because the configured protocol supports both single and chunk reading, but consumer configuration does not expose a chunk selection option.",
+                [propertyName]
+            ),
+        ];
     }
 }

@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using QaaS.Framework.Configurations;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
@@ -285,15 +284,6 @@ public partial class ConsumerBuilder
         IReaderConfig? type = null;
         try
         {
-            if (Packet != null)
-            {
-                var errors = Validate(new ValidationContext(this)).ToArray();
-                if (errors.Length > 0)
-                    throw new ValidationException(
-                        string.Join(" ", errors.Select(error => error.ErrorMessage))
-                    );
-            }
-
             var policies = PolicyBuilder.BuildPolicies(Policies);
             var serializationType = Deserialize?.Deserializer;
             var deserializerSpecificType = Deserialize?.SpecificType?.GetConfiguredType();

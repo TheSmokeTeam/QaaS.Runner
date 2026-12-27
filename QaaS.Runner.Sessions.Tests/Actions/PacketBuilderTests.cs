@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 using NUnit.Framework;
 using QaaS.Framework.Configurations;
 using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
-using QaaS.Framework.Serialization;
 using QaaS.Runner.Sessions.Actions.Consumers.Builders;
 using QaaS.Runner.Sessions.Actions.Publishers.Builders;
 using QaaS.Runner.Sessions.ConfigurationObjects;
@@ -46,77 +45,22 @@ public class PacketBuilderTests
     }
 
     [Test]
-    public void Publisher_ValidateReportsAllIncompatibleReplaySettings()
+    public void Publisher_UsesStandardChunkAndWorkerValidation()
     {
-        var publisher = Publisher()
-            .WithChunks(new Chunks { ChunkSize = 0 })
-            .WithParallelism(2)
-            .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json });
-
-        var errors = publisher.Validate(new ValidationContext(publisher));
-
-        Assert.That(
-            errors.SelectMany(error => error.MemberNames),
-            Is.EquivalentTo(
-                new[]
-                {
-                    nameof(publisher.Chunk),
-                    nameof(publisher.Parallel),
-                    nameof(publisher.Serialize),
-                }
-            )
-        );
+        var publisher = Publisher().WithChunks(new Chunks { ChunkSize = 2 }).WithParallelism(2);
+        Assert.That(Errors(publisher), Is.Empty);
+        Assert.That(Errors(publisher.WithParallelism(0)), Has.Some.Contains("Parallelism"));
+        publisher.WithParallelism(1).WithChunks(new Chunks());
+        Assert.That(Errors(publisher), Has.Some.Contains("ChunkSize"));
     }
 
     [Test]
-    public void Consumer_ValidateReportsAllIncompatibleCaptureSettings()
+    public void Consumer_RequiresTheStandardTimeout()
     {
-        var consumer = Consumer()
-            .WithTimeout(0)
-            .WithDeserializer(new DeserializeConfig { Deserializer = SerializationType.Json });
-
-        var errors = consumer.Validate(new ValidationContext(consumer));
-
-        Assert.That(
-            errors.SelectMany(error => error.MemberNames),
-            Is.EquivalentTo(new[] { nameof(consumer.TimeoutMs), nameof(consumer.Deserialize) })
-        );
-    }
-
-    [TestCase(1, 1, null)]
-    [TestCase(1, 2, "sequential chunk sends")]
-    [TestCase(null, 1, "positive Chunk.ChunkSize")]
-    [TestCase(0, 1, "positive Chunk.ChunkSize")]
-    [TestCase(-1, 1, "positive Chunk.ChunkSize")]
-    public void Publisher_RequiresSequentialPositiveChunks(int? size, int workers, string? error)
-    {
-        var publisher = Publisher()
-            .WithChunks(new Chunks { ChunkSize = size })
-            .WithParallelism(workers);
-        Assert.That(Errors(publisher), error == null ? Is.Empty : Has.Some.Contains(error));
-    }
-
-    [Test]
-    public void PacketActions_RequireRawFrames()
-    {
-        var publisher = Publisher()
-            .WithChunks(new Chunks { ChunkSize = 1 })
-            .WithSerializer(new SerializeConfig());
-        var consumer = Consumer().WithDeserializer(new DeserializeConfig());
-        Assert.That(Errors(publisher), Has.Some.Contains(nameof(publisher.Serialize)));
-        Assert.That(Errors(consumer), Has.Some.Contains(nameof(consumer.Deserialize)));
-    }
-
-    [TestCase(3000, true)]
-    [TestCase(0, false)]
-    [TestCase(-1, false)]
-    public void Consumer_RequiresPositiveTimeout(int timeoutMs, bool valid)
-    {
-        var consumer = Consumer().WithTimeout(timeoutMs);
-        Assert.That(
-            Errors(consumer),
-            valid ? Is.Empty : Has.Some.Contains(nameof(consumer.TimeoutMs))
-        );
+        var consumer = Consumer();
+        Assert.That(Errors(consumer), Is.Empty);
+        consumer.TimeoutMs = null;
+        Assert.That(Errors(consumer), Has.Some.Contains(nameof(consumer.TimeoutMs)));
     }
 
     private static PublisherBuilder Publisher() =>

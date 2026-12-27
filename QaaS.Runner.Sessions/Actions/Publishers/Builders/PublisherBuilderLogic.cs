@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using QaaS.Framework.Configurations;
 using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects;
@@ -531,15 +530,6 @@ public partial class PublisherBuilder
                 throw new InvalidOperationException(
                     $"The {nameof(Chunk)} field must be empty when {propertyName} is configured."
                 );
-            }
-
-            if (type is PacketSenderConfig)
-            {
-                var errors = Validate(new ValidationContext(this)).ToArray();
-                if (errors.Length > 0)
-                    throw new ValidationException(
-                        string.Join(" ", errors.Select(error => error.ErrorMessage))
-                    );
             }
 
             var overrideRequest = new PublisherOverrideRequest(

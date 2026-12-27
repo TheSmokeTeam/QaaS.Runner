@@ -21,16 +21,26 @@ public class PacketYamlTests
     private const string Scenario = "TestData/Packet/packet.qaas.yaml";
     private const string Variables = "TestData/Packet/packet.example.yaml";
 
-    [TestCase("ChunkSize: 2", "ChunkSize: 0", "ChunkSize")]
-    [TestCase("ChunkSize: 2", "ChunkSize: 2\n        Parallel: { Parallelism: 2 }", "sequential")]
-    [TestCase("ChunkSize: 2", "ChunkSize: 2\n        Serialize: { Serializer: Json }", "Packet")]
-    [TestCase("TimeoutMs: 15000", "TimeoutMs: 0", "TimeoutMs")]
-    [TestCase("TimeoutMs: 15000", "TimeoutMs: -1", "TimeoutMs")]
+    private static Runner OpenScenario(string path, string command = "act") =>
+        Bootstrap.New([
+            command,
+            path,
+            "-w",
+            Variables,
+            "--no-process-exit",
+            "--no-env",
+            "--send-logs",
+            "false",
+        ]);
+
+    [TestCase("ChunkSize: 2", "ChunkSize: 2\n        Parallel: { Parallelism: 0 }", "Parallelism")]
+    [TestCase("TimeoutMs: 15000", "", "TimeoutMs")]
     [TestCase(
-        "TimeoutMs: 15000",
-        "TimeoutMs: 1000\n        Deserialize: { Deserializer: Json }",
-        "Packet"
+        "ReplayRatePacketsPerSecond: 10",
+        "ReplayRatePacketsPerSecond: 0",
+        "ReplayRatePacketsPerSecond"
     )]
+    [TestCase("CapturePacketCount: 3", "CapturePacketCount: 0", "CapturePacketCount")]
     public void Build_RejectsInvalidConfigurationBeforeExecution(
         string original,
         string invalid,
@@ -44,16 +54,7 @@ public class PacketYamlTests
                 path,
                 File.ReadAllText(Scenario).Replace(original, invalid, StringComparison.Ordinal)
             );
-            using var runner = Bootstrap.New([
-                "act",
-                path,
-                "-w",
-                Variables,
-                "--no-process-exit",
-                "--no-env",
-                "--send-logs",
-                "false",
-            ]);
+            using var runner = OpenScenario(path);
             var error = Assert.Throws<InvalidConfigurationsException>(() =>
                 runner.ExecutionBuilders.Single().Build()
             );
@@ -66,18 +67,37 @@ public class PacketYamlTests
     }
 
     [Test]
+    public void Build_AcceptsStandardActionOptionsForPacket()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.qaas.yaml");
+        try
+        {
+            var yaml = File.ReadAllText(Scenario)
+                .Replace(
+                    "ChunkSize: 2",
+                    "ChunkSize: 2\n        Parallel: { Parallelism: 2 }\n        Serialize: { Serializer: Json }",
+                    StringComparison.Ordinal
+                )
+                .Replace(
+                    "TimeoutMs: 15000",
+                    "TimeoutMs: 15000\n        Deserialize: { Deserializer: Json }",
+                    StringComparison.Ordinal
+                );
+            File.WriteAllText(path, yaml);
+            using var runner = OpenScenario(path);
+            using var execution = runner.ExecutionBuilders.Single().Build();
+            Assert.That(execution, Is.Not.Null);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public void Scenario_BindsBothActionsAndRoundTripsRealGeneratorOutput()
     {
-        using var runner = Bootstrap.New([
-            "run",
-            Scenario,
-            "-w",
-            Variables,
-            "--no-process-exit",
-            "--no-env",
-            "--send-logs",
-            "false",
-        ]);
+        using var runner = OpenScenario(Scenario, "run");
         var context = new InternalContext
         {
             InternalGlobalDict = new Dictionary<string, object?>(),
@@ -195,16 +215,7 @@ public class PacketYamlTests
                     StringComparison.Ordinal
                 );
             File.WriteAllText(path, yaml);
-            using var runner = Bootstrap.New([
-                "act",
-                path,
-                "-w",
-                Variables,
-                "--no-process-exit",
-                "--no-env",
-                "--send-logs",
-                "false",
-            ]);
+            using var runner = OpenScenario(path);
             using var execution = runner.ExecutionBuilders.Single().Build();
             var sources = execution.DataSourceLogic.Run(new ExecutionData()).DataSources;
             var first = sources.Single(s => s.Name == "Frames");
@@ -245,16 +256,7 @@ public class PacketYamlTests
                 .Replace("ChunkSize: 2", "ChunkSize: 3", StringComparison.Ordinal)
                 .Replace("ReplayPacketCount: 4", "ReplayPacketCount: 5", StringComparison.Ordinal);
             File.WriteAllText(path, yaml);
-            using var runner = Bootstrap.New([
-                "act",
-                path,
-                "-w",
-                Variables,
-                "--no-process-exit",
-                "--no-env",
-                "--send-logs",
-                "false",
-            ]);
+            using var runner = OpenScenario(path);
             var context = new InternalContext
             {
                 InternalGlobalDict = new Dictionary<string, object?>(),

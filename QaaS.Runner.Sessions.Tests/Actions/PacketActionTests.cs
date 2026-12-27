@@ -140,6 +140,22 @@ public class PacketActionTests
     }
 
     [Test]
+    public void Publisher_WithParallelWorkersSendsEachChunkOnce()
+    {
+        var result = Session()
+            .AddPublisher(Publisher().WithParallelism(2))
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+
+        Assert.That(result.SessionFailures, Is.Empty);
+        Assert.That(_events, Is.EquivalentTo(new[] { "send3", "send2" }));
+        Assert.That(
+            result.Inputs!.Single().Data.Select(x => x.MetaData!.Packet!.SequenceIndex),
+            Is.EquivalentTo(new long[] { 0, 1, 2, 3, 4 })
+        );
+    }
+
+    [Test]
     public void Publisher_UsesNativeIterationAndChunkPolicyBoundaries()
     {
         var publisher = Publisher(10)
@@ -265,32 +281,19 @@ public class PacketActionTests
         Assert.That(_events, Is.EqualTo(new[] { "ready" }));
     }
 
-    [TestCase(3, 2, "sequential chunk sends")]
-    [TestCase(null, 1, "positive Chunk.ChunkSize")]
-    [TestCase(0, 1, "positive Chunk.ChunkSize")]
-    [TestCase(-1, 1, "positive Chunk.ChunkSize")]
-    public void SameSession_InvalidPublisherDoesNotPreventIndependentCapture(
-        int? chunkSize,
-        int workers,
-        string error
-    )
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void SameSession_InvalidChunkFailsPublishingWithoutPreventingCapture(int chunkSize)
     {
         var result = Session()
-            .AddPublisher(
-                Publisher()
-                    .WithChunks(new Chunks { ChunkSize = chunkSize })
-                    .WithParallelism(workers)
-            )
+            .AddPublisher(Publisher().WithChunks(new Chunks { ChunkSize = chunkSize }))
             .AddConsumer(Consumer())
             .Build(_context, [])
             .Run(_context.ExecutionData)!;
 
-        Assert.That(
-            result.SessionFailures.Select(failure => failure.Reason.Message),
-            Has.Some.Contains(error)
-        );
+        Assert.That(result.SessionFailures.Single().Name, Is.EqualTo("tx"));
         _reader.Verify(r => r.Connect(), Times.Once);
-        _sender.Verify(s => s.Connect(), Times.Never);
+        _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Never);
     }
 
     [Test]
@@ -320,38 +323,40 @@ public class PacketActionTests
         _sender.Verify(s => s.SendChunk(It.IsAny<IEnumerable<Data<object>>>()), Times.Exactly(2));
     }
 
-    [TestCase(0, false)]
-    [TestCase(-1, false)]
-    [TestCase(100, true)]
-    public void DirectConsumer_InvalidSettingsFailBeforeReaderCreation(
-        int timeout,
-        bool deserialize
-    )
+    [Test]
+    public void DirectBuild_UsesStandardChunkActionsWithSerializationAndWorkers()
     {
-        var consumer = Consumer().WithTimeout(timeout);
-        if (deserialize)
-            consumer.WithDeserializer(
-                new DeserializeConfig { Deserializer = SerializationType.Json }
-            );
         var failures = new List<ActionFailure>();
-        var requested = false;
-        _context.SetSessionActionOverrides(
-            new SessionActionOverrides
-            {
-                Consumer = _ =>
-                {
-                    requested = true;
-                    return (null, _reader.Object);
-                },
-                Publisher = _ => (null, _sender.Object),
-            }
+        using var publisher = Publisher()
+            .WithParallelism(2)
+            .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json })
+            .Build(_context, failures, "test");
+        using var consumer = Consumer()
+            .WithDeserializer(new DeserializeConfig { Deserializer = SerializationType.Json })
+            .Build(_context, failures, "test");
+
+        Assert.That(failures, Is.Empty);
+        Assert.That(publisher, Is.TypeOf<ChunkPublisher>());
+        Assert.That(consumer, Is.TypeOf<ChunkConsumer>());
+    }
+
+    [Test]
+    public void Consumer_PassesTheConfiguredTimeoutToTheReader()
+    {
+        _reader
+            .Setup(r => r.ReadChunk(TimeSpan.Zero))
+            .Throws(new TimeoutException("capture expired"));
+        var result = Session()
+            .AddConsumer(Consumer().WithTimeout(0))
+            .Build(_context, [])
+            .Run(_context.ExecutionData)!;
+
+        _reader.Verify(r => r.ReadChunk(TimeSpan.Zero), Times.Once);
+        Assert.That(
+            result.SessionFailures.Single().Reason.Message,
+            Does.Contain("capture expired")
         );
-        using var action = consumer.Build(_context, failures, "test");
-        Assert.That(action, Is.Null);
-        Assert.That(failures, Has.Count.EqualTo(1));
-        Assert.That(requested, Is.False);
-        using var publisher = Publisher().Build(_context, failures, "test");
-        Assert.That(publisher, Is.Not.Null);
+        _reader.Verify(r => r.Disconnect(), Times.Once);
     }
 
     [Test]
@@ -404,30 +409,5 @@ public class PacketActionTests
             .Run(_context.ExecutionData)!;
         Assert.That(result.SessionFailures, Is.Empty);
         Assert.That(_events, Is.EqualTo(new[] { "send2", "send2", "send1" }));
-    }
-
-    [Test]
-    public void Publisher_SerializerIsRejectedBeforeCreatingSender()
-    {
-        var failures = new List<ActionFailure>();
-        var builder = Publisher()
-            .WithSerializer(new SerializeConfig { Serializer = SerializationType.Json });
-        var requested = false;
-        _context.SetSessionActionOverrides(
-            new SessionActionOverrides
-            {
-                Publisher = _ =>
-                {
-                    requested = true;
-                    return (null, _sender.Object);
-                },
-            }
-        );
-
-        using var action = builder.Build(_context, failures, "test");
-
-        Assert.That(action, Is.Null);
-        Assert.That(failures.Single().Reason.Message, Does.Contain(nameof(builder.Serialize)));
-        Assert.That(requested, Is.False);
     }
 }
