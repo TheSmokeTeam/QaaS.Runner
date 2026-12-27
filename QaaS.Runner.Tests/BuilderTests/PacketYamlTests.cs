@@ -4,7 +4,7 @@ using NUnit.Framework;
 using QaaS.Framework.Configurations.CustomExceptions;
 using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.Protocols;
-using QaaS.Framework.Protocols.Protocols.Packet;
+using QaaS.Framework.Protocols.Utils.PacketUtils;
 using QaaS.Framework.SDK.ContextObjects;
 using QaaS.Framework.SDK.ExecutionObjects;
 using QaaS.Framework.SDK.Hooks.Assertion;

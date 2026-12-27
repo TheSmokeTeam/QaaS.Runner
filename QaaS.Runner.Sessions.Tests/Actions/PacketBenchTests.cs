@@ -3,7 +3,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using QaaS.Framework.Configurations.ConfigurationBuilderExtensions;
 using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
-using QaaS.Framework.Protocols.Protocols.Packet;
+using QaaS.Framework.Protocols.Protocols;
+using QaaS.Framework.Protocols.Utils.PacketUtils;
 
 namespace QaaS.Runner.Sessions.Tests.Actions;
 
