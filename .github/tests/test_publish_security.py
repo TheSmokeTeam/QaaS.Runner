@@ -86,24 +86,37 @@ class PublishingSecurity(unittest.TestCase):
             git('update-ref', 'refs/remotes/origin/master', trusted)
             git('tag', '1.2.3')
             git('tag', '-a', '1.2.4', '-m', 'annotated')
-            git('checkout', '-b', 'untrusted')
+            git('checkout', '-b', 'feature/add-pcap')
+            git('commit', '--allow-empty', '-m', 'previous feature tip')
+            previous_feature_tip = git('rev-parse', 'HEAD')
             git('commit', '--allow-empty', '-m', 'not on master')
             untrusted = git('rev-parse', 'HEAD')
             git('tag', '9.9.9')
-            git('tag', '-a', '4.11.0', '-m', 'authorized stable PR release')
-            git('update-ref', 'refs/remotes/origin/feat/native-temporal-activities', untrusted)
+            git('tag', '-a', '4.11.0', '-m', 'former stable exception')
+            git('update-ref', 'refs/remotes/origin/feature/add-pcap', untrusted)
+            git('update-ref', 'refs/remotes/origin/fix/add-pcap', previous_feature_tip)
             git('tag', '-a', '1.9.0-beta.1', '-m', 'authorized feature beta')
             git('tag', '1.9.0-beta.2', trusted)
+            git('tag', '1.9.0-beta.3', previous_feature_tip)
             git('tag', '1.9.0-beta.0', untrusted)
             git('tag', '1.9.0-beta.01', untrusted)
+            git('tag', '1.9.0-alpha.1', untrusted)
+            git('checkout', '-b', 'feat/other-change', trusted)
+            git('commit', '--allow-empty', '-m', 'other feature tip')
+            other_feature_tip = git('rev-parse', 'HEAD')
+            git('update-ref', 'refs/remotes/origin/feat/other-change', other_feature_tip)
+            git('tag', '1.9.0-beta.4', other_feature_tip)
             (directory / 'gate.sh').write_text(gate, newline='\n')
             cases = [
                 ('push', 'refs/tags/1.9.0-beta.1', untrusted, untrusted, True, True),
                 ('push', 'refs/tags/1.9.0-beta.2', trusted, trusted, False, False),
+                ('push', 'refs/tags/1.9.0-beta.3', previous_feature_tip, previous_feature_tip, False, False),
+                ('push', 'refs/tags/1.9.0-beta.4', other_feature_tip, other_feature_tip, True, True),
                 ('push', 'refs/tags/1.9.0-beta.1', trusted, untrusted, False, False),
                 ('push', 'refs/tags/1.9.0-beta.0', untrusted, untrusted, False, False),
                 ('push', 'refs/tags/1.9.0-beta.01', untrusted, untrusted, False, False),
-                ('push', 'refs/tags/4.11.0', untrusted, untrusted, True, True),
+                ('push', 'refs/tags/1.9.0-alpha.1', untrusted, untrusted, False, False),
+                ('push', 'refs/tags/4.11.0', untrusted, untrusted, False, False),
                 ('push', 'refs/tags/4.11.0', trusted, untrusted, False, False),
                 ('push', 'refs/tags/1.2.3', trusted, trusted, True, True),
                 ('push', 'refs/tags/1.2.4', trusted, trusted, True, True),
@@ -131,12 +144,12 @@ class PublishingSecurity(unittest.TestCase):
                     self.assertEqual('is_release_tag=true' in output.read_text(), eligible)
 
             git('checkout', '--detach', untrusted)
-            env.update(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/tags/4.11.0', GITHUB_SHA=untrusted)
-            for protected, branch_head in [('false', untrusted), ('true', trusted)]:
-                git('update-ref', 'refs/remotes/origin/feat/native-temporal-activities', branch_head)
-                result = subprocess.run([BASH, 'gate.sh'], cwd=tmp, env=dict(env, GITHUB_REF_PROTECTED=protected),
-                                        capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
+            output.write_text('')
+            env.update(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/tags/1.9.0-beta.1', GITHUB_SHA=untrusted,
+                       GITHUB_REF_PROTECTED='false')
+            result = subprocess.run([BASH, 'gate.sh'], cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output.read_text().splitlines(), ['is_release_tag=false'])
 
 
 if __name__ == '__main__':
