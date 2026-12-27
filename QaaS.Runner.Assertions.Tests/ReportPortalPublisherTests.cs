@@ -26,6 +26,7 @@ using ReportPortal.Client.Abstractions;
 using ReportPortal.Client.Abstractions.Requests;
 using ReportPortal.Client.Abstractions.Resources;
 using ReportPortal.Client.Abstractions.Responses;
+using TestItemType = ReportPortal.Client.Abstractions.Models.TestItemType;
 
 namespace QaaS.Runner.Assertions.Tests;
 
@@ -207,6 +208,25 @@ public class ReportPortalPublisherTests
             Assert.That(factory.Services, Has.Count.EqualTo(1));
             Assert.That(factory.Services[0].LaunchStartRequests, Has.Count.EqualTo(1));
             Assert.That(factory.Services[0].TestItemStartRequests, Has.Count.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public async Task PublishAsync_CreatesAssertionAsStepWithStats()
+    {
+        var factory = new RecordingClientFactory();
+        using var publisher = CreateSuccessfulPublisher(factory, out _);
+        var reporter = CreateReporter();
+        reporter.WriteTestResults(CreateResult("assertion-a", "Session A"));
+
+        await publisher.ValidateAsync([reporter]);
+        await publisher.PublishAsync([reporter]);
+
+        var request = factory.Services.Single().TestItemStartRequests.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(request.Type, Is.EqualTo(TestItemType.Step));
+            Assert.That(request.HasStats, Is.True);
         });
     }
 
