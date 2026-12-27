@@ -5,6 +5,7 @@ using QaaS.Framework.Policies;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
@@ -71,6 +72,12 @@ public partial class ConsumerBuilder : ICloneable<ConsumerBuilder>
 
     [Description("Consumes messages from IbmMq queue")]
     public IbmMqReaderConfig? IbmMqQueue { get; internal set; }
+
+    /// <summary>Packet capture configuration for the bench consumer.</summary>
+    /// <remarks>Omit Deserialize to keep raw frame bytes. TimeoutMs bounds the wait for each complete frame.</remarks>
+    /// <qaas-docs group="Configuration as Code" subgroup="Consumers" />
+    [Description("Captures raw packets from a bench NIC over SSH")]
+    public PacketReaderConfig? Packet { get; internal set; }
 
     [DefaultValue(null)]
     [Description("Serializer to use to deserialize the consumed data")]

@@ -3,6 +3,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
 using QaaS.Framework.Protocols.ConfigurationObjects.MongoDb;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Redis;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
@@ -51,6 +52,7 @@ internal static class ProtocolChunkSupport
             [typeof(OracleSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "OracleSqlTable"),
             [typeof(MsSqlSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "MsSqlTable"),
             [typeof(RedisSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "Redis"),
+            [typeof(PacketSenderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet"),
             [typeof(PostgreSqlSenderConfig)] = (ProtocolChunkMode.SingleOrChunk, "PostgreSqlTable")
         };
 
@@ -66,6 +68,7 @@ internal static class ProtocolChunkSupport
             [typeof(MsSqlReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "MsSqlTable"),
             [typeof(TrinoReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "TrinoSqlTable"),
             [typeof(ElasticReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "ElasticIndices"),
+            [typeof(PacketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "Packet"),
             [typeof(S3BucketReaderConfig)] = (ProtocolChunkMode.ChunkOnly, "S3Bucket")
         };
 

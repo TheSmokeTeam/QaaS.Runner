@@ -4,6 +4,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.IbmMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
 using QaaS.Framework.Protocols.ConfigurationObjects.Socket;
@@ -198,6 +199,7 @@ public partial class ConsumerBuilder
         MsSqlTable = null;
         TrinoSqlTable = null;
         ElasticIndices = null;
+        Packet = null;
         S3Bucket = null;
         return this;
     }
@@ -240,6 +242,9 @@ public partial class ConsumerBuilder
                 break;
             case MsSqlReaderConfig mssqlReaderConfig:
                 MsSqlTable = mssqlReaderConfig;
+                break;
+            case PacketReaderConfig packetReaderConfig:
+                Packet = packetReaderConfig;
                 break;
             case ElasticReaderConfig elasticReaderConfig:
                 ElasticIndices = elasticReaderConfig;
@@ -297,6 +302,7 @@ public partial class ConsumerBuilder
                 MsSqlTable,
                 TrinoSqlTable,
                 ElasticIndices,
+                Packet,
                 S3Bucket,
             };
             if (allTypes.Count(config => config != null) > 1)
@@ -412,6 +418,8 @@ public partial class ConsumerBuilder
             return TrinoSqlTable;
         if (ElasticIndices != null)
             return ElasticIndices;
+        if (Packet != null)
+            return Packet;
         return S3Bucket;
     }
 }

@@ -31,8 +31,8 @@ Add a separate active tag ruleset for release-tag immutability:
 }
 ```
 
-This glob covers the workflow's strict X.Y.Z release tags; it is not a version
-validator. Do not add update/deletion restrictions only to a creation ruleset
+This glob covers stable and beta tags. CI validates the version format. Do not
+add update/deletion restrictions only to a creation ruleset
 whose bypass list permits tag creators to bypass every rule. The separate rule
 must have no bypass actors, including the tag-creation team. Existing tags remain
 unchanged; corrections use a new version. Preserve master protections requiring
@@ -54,7 +54,7 @@ missing environment in a workflow can create it without protection. Verify:
 
 The administrator must confirm the reviewer identities or team; the tag-creation
 bypass does not automatically select environment reviewers. GitHub requires only
-one of the selected reviewers to approve. Review the event, tag, master ancestry,
+one of the selected reviewers to approve. Review the event, tag, source commit,
 workflow diff, and tested artifact before approving a deployment.
 
 Rules match the workflow's `GITHUB_REF`, not a checked-out commit. Do not use
@@ -129,8 +129,11 @@ interface. Record evidence without secret values and resolve overlapping grants.
 ## Workflow behavior and release authorization
 
 Build/test has read-only contents permission and no OIDC. Only a tag **push**
-with strict X.Y.Z syntax (no leading zeros), matching the checked-out event
-commit and reachable from origin/master, can pack and enable publishing.
+matching the checked-out event commit can pack and enable publishing. Stable
+tags use `X.Y.Z` with no leading zeros and must be reachable from `origin/master`.
+Beta tags use `X.Y.Z-beta.N` with `N` starting at 1 and no leading zeros. They
+must be protected and point to the tip of an `origin/feature/*` or `origin/feat/*`
+branch.
 Manual dispatch is validation-only. A successful master/PR run with publishing
 skipped is expected; it proves neither environment approval nor NuGet login.
 
@@ -141,8 +144,8 @@ each individual push failure fail the job. Coverage and `restored-packages`
 metadata/artifacts remain available for PackageMirror.
 
 After external protections are verified, obtain separate release authorization
-and use a new reviewed X.Y.Z tag containing the hardened workflow on master
-ancestry. Re-running historical tag workflows uses their old code and is not a
+and use a new reviewed tag on an eligible commit containing the updated
+workflow. Re-running historical tag workflows uses their old code and is not a
 rollout. Retry a failed release only after checking protections and the exact
 workflow version. Security tests and documentation PRs do not publish packages.
 

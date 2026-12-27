@@ -1,0 +1,9 @@
+variables:
+  bench:
+    Host: bench.example.test
+    Username: qaas
+    Port: 22
+    PrivateKeyPath: /path/to/bench-key
+    OperatingSystem: Linux
+  tx: enp1s0
+  rx: enp2s0

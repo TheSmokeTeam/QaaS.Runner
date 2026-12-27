@@ -4,6 +4,7 @@ using QaaS.Framework.Protocols.ConfigurationObjects;
 using QaaS.Framework.Protocols.ConfigurationObjects.Elastic;
 using QaaS.Framework.Protocols.ConfigurationObjects.Kafka;
 using QaaS.Framework.Protocols.ConfigurationObjects.MongoDb;
+using QaaS.Framework.Protocols.ConfigurationObjects.Packet;
 using QaaS.Framework.Protocols.ConfigurationObjects.RabbitMq;
 using QaaS.Framework.Protocols.ConfigurationObjects.Redis;
 using QaaS.Framework.Protocols.ConfigurationObjects.S3;
@@ -392,6 +393,7 @@ public partial class PublisherBuilder
         PostgreSqlTable = null;
         MsSqlTable = null;
         ElasticIndex = null;
+        Packet = null;
         MongoDbCollection = null;
         Redis = null;
         return this;
@@ -438,6 +440,9 @@ public partial class PublisherBuilder
                 break;
             case MongoDbCollectionSenderConfig mongoDbCollectionSenderConfig:
                 MongoDbCollection = mongoDbCollectionSenderConfig;
+                break;
+            case PacketSenderConfig packetSenderConfig:
+                Packet = packetSenderConfig;
                 break;
             case RedisSenderConfig redisSenderConfig:
                 Redis = redisSenderConfig;
@@ -491,6 +496,7 @@ public partial class PublisherBuilder
                 ElasticIndex,
                 Redis,
                 S3Bucket,
+                Packet,
                 MongoDbCollection,
             };
             if (allTypes.Count(config => config != null) > 1)
@@ -625,6 +631,8 @@ public partial class PublisherBuilder
             return Redis;
         if (S3Bucket != null)
             return S3Bucket;
+        if (Packet != null)
+            return Packet;
         return MongoDbCollection;
     }
 }
