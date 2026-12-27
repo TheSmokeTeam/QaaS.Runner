@@ -807,13 +807,6 @@ public class TransactionBuilderTests
         var history = new List<SessionData?> { null, initial };
         action.InitializeIterableSerializableSaveIterator(history, [requests, settings]);
         history.Clear();
-        // Framework 1.9.1 supports configuration but only exposes synchronous transactions.
-        if (asyncRequests && typeof(TemporalProtocol).GetMethod("TransactAsync") == null)
-        {
-            Assert.ThrowsAsync<NotSupportedException>(() => action.ActAsync());
-            client.VerifyNoOtherCalls();
-            return;
-        }
         var result = asyncRequests ? await action.ActAsync() : action.Act();
         Mock.Get(settings.Generator)
             .Verify(
